@@ -117,6 +117,9 @@ header {
     &.check {
       background-image: url("/asserts/checkbox.svg");
     }
+    &.multi_check {
+      background-image: url("/asserts/multi_check.svg");
+    }
     &.check.check-part {
       background-image: url("/asserts/check-part.svg");
     }

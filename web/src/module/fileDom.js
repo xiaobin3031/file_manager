@@ -55,7 +55,38 @@ export const buildFileDom = (file) => {
   const $sample = $('.file-sample', $file)
   $sample.addEventListener('click', (e) => {
     $file.classList.toggle('selected')
+    if(e.shiftKey) {
+      if($file.classList.contains('selected')) {
+        // 说明本次选中
+        const $files = document.querySelector('#app').children
+        let first = -1, last = -1;
+        for(let i=0;i<$files.length;i++) {
+          let $ff = $files[i];
+          if($ff === $file) {
+            first = i;
+          }else if($ff.classList.contains('last-select')) {
+            last = i;
+          }
+        }
+        if(first > -1 && last > -1) {
+          if(first > last) {
+            let tmp = first;
+            first = last;
+            last = tmp;
+          }
+          for(let i=first;i<=last;i++) {
+            $files[i].classList.add('selected')
+          }
+        }
+      }
+    }else{
+      if($file.classList.contains('selected')) {
+        document.querySelector('#app .file-item.last-select')?.classList.remove('last-select')
+        $file.classList.add('last-select')
+      }
+    }
     changeCheckOpsStatus()
+    e.preventDefault()
   })
   $('.play-icon', $file).addEventListener('click', (e)=> {
     e.stopPropagation()

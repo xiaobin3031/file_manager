@@ -6,6 +6,7 @@ import { buildFileDom } from '#modules/fileDom.js'
 import { appendAddModal } from '#modules/addModal.js'
 import { appendModifyModal } from '#modules/modifyModal.js'
 import { appendMoveModal } from '#modules/moveModal.js'
+import { appendMultiCheckModal } from '#modules/multiCheckModal.js'
 import { refreshDirs, loadDirs, getFiles, getSelectedFiles, changeCheckOpsStatus } from '#modules/file.js'
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -111,6 +112,9 @@ document.addEventListener('DOMContentLoaded', () => {
       body: selectedFiles.map(item => item.id)
     })
     loadDirs()
+  })
+  $('#ops > span.multi_check').addEventListener('click', async (e) => {
+    appendMultiCheckModal()
   })
 })
 
