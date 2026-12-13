@@ -34,6 +34,7 @@ export default defineConfig(({ mode }) => {
           main: resolve(__dirname, 'index.html'),
           login: resolve(__dirname, 'login.html'),
           video_play: resolve(__dirname, 'page/videoPlay.html'),
+          media_player: resolve(__dirname, 'page/mediaPlayer.html'),
           image_preview: resolve(__dirname, 'page/imagePreview.html'),
         },
         output: {

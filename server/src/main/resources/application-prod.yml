@@ -12,6 +12,7 @@ spring:
 
 ftp:
   root-path: "/home/xiaobin/mnt/wd12t/.cloud_storage"
+  media-play-path: "/home/xiaobin/mnt/wd12t/.media-play"
   preview-path: "/home/xiaobin/mnt/wd4t/.cloud_preview/home-app"
   tmp-path: "/tmp"
   qbittorrent:

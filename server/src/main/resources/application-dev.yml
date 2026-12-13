@@ -10,6 +10,7 @@ spring:
 
 ftp:
   root-path: "/Users/lixiaolin/Documents"
+  media-play-path: "/tmp/media-play"
   preview-path: "/Users/lixiaolin/Downloads"
   tmp-path: "/tmp"
   qbittorrent:

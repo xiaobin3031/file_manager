@@ -18,6 +18,8 @@ public class FtpConfig {
 
     private String tmpPath;
 
+    private String mediaPlayPath;
+
     private Qbittorrent qbittorrent;
 
     @Getter
