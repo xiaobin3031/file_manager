@@ -7,13 +7,14 @@ import { appendAddModal } from '#modules/addModal.js'
 import { appendModifyModal } from '#modules/modifyModal.js'
 import { appendMoveModal } from '#modules/moveModal.js'
 import { appendMultiCheckModal } from '#modules/multiCheckModal.js'
-import { refreshDirs, loadDirs, getFiles, getSelectedFiles, changeCheckOpsStatus } from '#modules/file.js'
+import { refreshDirs, loadDirs, getFiles, getSelectedFiles, changeCheckOpsStatus, rememberCurrentScroll } from '#modules/file.js'
 
 document.addEventListener('DOMContentLoaded', () => {
   loadDirs()
 
   $('#ops > span.back').addEventListener('click', async (e) => {
     e.stopPropagation()
+    rememberCurrentScroll()
     let res = await request('/ftp/goBack')
     refreshDirs(res)
   })

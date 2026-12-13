@@ -1,5 +1,5 @@
 import { $, $$ } from '#utils/dom.js'
-import { getFiles, refreshDirs, changeCheckOpsStatus } from '#modules/file.js'
+import { getFiles, refreshDirs, changeCheckOpsStatus, rememberCurrentScroll } from '#modules/file.js'
 import { request, baseUrl } from '#utils/request.js'
 
 export const buildFileDom = (file) => {
@@ -120,6 +120,7 @@ const dblClickFile = async (file) => {
       window.open(`${baseUrl}/ftp/previewPdf/${res}`)
     }
   }else {
+    rememberCurrentScroll()
     const res = await request(`/ftp/changeDir`, {
       method: "POST",
       body: {

@@ -22,12 +22,19 @@ import java.io.RandomAccessFile;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/media")
 @Slf4j
 public class MediaStreamController {
+
+    private static final int STREAM_BUFFER_SIZE = 64 * 1024;
+    private static final long HISTORY_UPDATE_INTERVAL_MILLIS = 10_000;
+    private final Map<String, Long> lastHistoryUpdate = new ConcurrentHashMap<>();
 
     @Autowired
     private LoginService loginService;
@@ -57,39 +64,70 @@ public class MediaStreamController {
         }
 
         long fileLength = mediaFile.length();
-//        String mimeType = Files.probeContentType(mediaFile.toPath());
-//        if (mimeType == null) {
-//            mimeType = "application/octet-stream";
-//        }
-//
-//        response.setContentType(mimeType);
         response.setHeader("Accept-Ranges", "bytes");
+        response.setContentType(files.getFileType() == null ? "application/octet-stream" : files.getFileType());
+
+        if (fileLength == 0) {
+            response.setStatus(HttpServletResponse.SC_OK);
+            response.setContentLengthLong(0);
+            return;
+        }
 
         String range = request.getHeader("Range");
         long start = 0, end = fileLength - 1;
+        boolean partial = false;
 
         if (range != null && range.startsWith("bytes=")) {
-            // 示例：Range: bytes=500-999
-            String[] ranges = range.replace("bytes=", "").split("-");
+            String rangeValue = range.substring("bytes=".length()).trim();
+            // This endpoint supports one byte range. Multiple ranges need multipart/byteranges.
+            if (rangeValue.contains(",")) {
+                sendRangeNotSatisfiable(response, fileLength);
+                return;
+            }
+            String[] ranges = rangeValue.split("-", -1);
             try {
-                start = Long.parseLong(ranges[0]);
-                if (ranges.length > 1) {
+                if (ranges.length != 2) {
+                    sendRangeNotSatisfiable(response, fileLength);
+                    return;
+                }
+                if (ranges[0].isEmpty()) {
+                    long suffixLength = Long.parseLong(ranges[1]);
+                    if (suffixLength <= 0) {
+                        sendRangeNotSatisfiable(response, fileLength);
+                        return;
+                    }
+                    start = Math.max(0, fileLength - suffixLength);
+                } else {
+                    start = Long.parseLong(ranges[0]);
+                }
+                if (!ranges[0].isEmpty() && !ranges[1].isEmpty()) {
                     end = Long.parseLong(ranges[1]);
                 }
-            } catch (NumberFormatException ignored) {
+                if (start >= fileLength || end < start) {
+                    sendRangeNotSatisfiable(response, fileLength);
+                    return;
+                }
+                end = Math.min(end, fileLength - 1);
+                partial = true;
+            } catch (NumberFormatException e) {
+                sendRangeNotSatisfiable(response, fileLength);
+                return;
             }
-            response.setStatus(HttpServletResponse.SC_PARTIAL_CONTENT);
         }
 
         long contentLength = end - start + 1;
-        response.setHeader("Content-Length", String.valueOf(contentLength));
-        response.setHeader("Content-Range", "bytes " + start + "-" + end + "/" + fileLength);
+        response.setContentLengthLong(contentLength);
+        if (partial) {
+            response.setStatus(HttpServletResponse.SC_PARTIAL_CONTENT);
+            response.setHeader("Content-Range", "bytes " + start + "-" + end + "/" + fileLength);
+        }
 
+        boolean transferCompleted = false;
         try (RandomAccessFile raf = new RandomAccessFile(mediaFile, "r");
              OutputStream os = response.getOutputStream()) {
 
             raf.seek(start);
-            byte[] buffer = new byte[8192];
+            byte[] buffer = new byte[STREAM_BUFFER_SIZE];
             long remaining = contentLength;
             int len;
 
@@ -99,9 +137,26 @@ public class MediaStreamController {
                 if (remaining <= 0) break;
             }
             os.flush();
+            transferCompleted = remaining == 0;
         } catch (IOException e) {
-            log.info("视频播放异常: {}", e.getMessage());
+            // A seek commonly aborts the previous response; do not write history for it.
+            log.debug("视频流传输中断: {}", e.getMessage());
         }
+
+        if (!transferCompleted) return;
+
+        String historyKey = loginId + ":" + files.getFoldId();
+        long now = System.currentTimeMillis();
+        AtomicBoolean shouldUpdateHistory = new AtomicBoolean();
+        lastHistoryUpdate.compute(historyKey, (key, lastUpdate) -> {
+            if (lastUpdate == null || now - lastUpdate >= HISTORY_UPDATE_INTERVAL_MILLIS) {
+                shouldUpdateHistory.set(true);
+                return now;
+            }
+            return lastUpdate;
+        });
+        if (!shouldUpdateHistory.get()) return;
+
         PlayHistory history = new PlayHistory();
         history.setFoldId(files.getFoldId());
         history.setFileType(files.getFileType());
@@ -111,7 +166,18 @@ public class MediaStreamController {
         history.setFileId(files.getId());
         history.setStart(start);
         history.setEnd(end);
-        this.playHistoryService.replaceHistory(history);
+        try {
+            this.playHistoryService.replaceHistory(history);
+        } catch (RuntimeException e) {
+            // History persistence must not turn a successful media response into a playback error.
+            lastHistoryUpdate.remove(historyKey, now);
+            log.warn("更新视频播放记录失败, fileId: {}", files.getId(), e);
+        }
+    }
+
+    private void sendRangeNotSatisfiable(HttpServletResponse response, long fileLength) {
+        response.setStatus(HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE);
+        response.setHeader("Content-Range", "bytes */" + fileLength);
     }
 
     @PostMapping("/next")
