@@ -649,19 +649,24 @@ public class FileService {
                 while (!toUnzipFiles.isEmpty()) {
                     Long fileId = toUnzipFiles.removeFirst();
                     lock.lock();
+                    Files files = this.filesDao.findById(fileId).filter(a -> FileStatusConstant.isUnzip(a.getStatus())).orElse(null);
                     log.info("开始解压：{}", fileId);
                     try {
-                        this.filesDao.findById(fileId)
-                                .filter(a -> FileStatusConstant.isUnzip(a.getStatus()))
-                                .ifPresent(files -> {
-                                    if ("application/zip".equals(files.getFileType()) || "application/x-7z-compressed".equals(files.getFileType())) {
-                                        this.unzipZipShell(files, files.getFoldId(), files.getUserId());
-                                    }
-                                });
+                        if (files != null) {
+                            if (this.can7zUnzip(files.getFileType())) {
+                                this.unzipZipShell(files, files.getFoldId(), files.getUserId());
+                            } else {
+                                log.info("不识别的解压类型：{}", files.getFileType());
+                            }
+                        }
                     } catch (Exception e) {
                         log.error("解压失败: {}", e.getMessage(), e);
                     } finally {
                         lock.unlock();
+                        if (files != null) {
+                            files.setStatus(FileStatusConstant.INIT);
+                            this.filesDao.save(files);
+                        }
                     }
                 }
                 log.info("解压结束");
@@ -669,6 +674,12 @@ public class FileService {
                 unzipFlag = false;
             }
         });
+    }
+
+    private boolean can7zUnzip(String fileType) {
+        return "application/zip".equals(fileType)
+                || "application/x-7z-compressed".equals(fileType)
+                || "application/vnd.rar".equals(fileType);
     }
 
     @Transactional
@@ -772,9 +783,6 @@ public class FileService {
             this.storePhysicsFiles(dir, foldId, userId);
         } catch (Exception e) {
             log.info("解码zip文件失败: {}", files.getName(), e);
-        } finally {
-            files.setStatus(FileStatusConstant.INIT);
-            this.filesDao.save(files);
         }
     }
 

@@ -1,0 +1,73 @@
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #1f2937;
+  background: #f4f7fb;
+}
+
+#login-root {
+  min-height: 100dvh;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse at 15% 10%, rgba(99, 153, 255, .16), transparent 42%),
+    radial-gradient(ellipse at 90% 90%, rgba(72, 196, 176, .12), transparent 38%),
+    #f4f7fb;
+}
+
+.login-container {
+  width: min(100%, 420px);
+  padding: 34px 30px 30px;
+  border: 1px solid rgba(226, 232, 240, .9);
+  border-radius: 24px;
+  background: rgba(255, 255, 255, .94);
+  box-shadow: 0 20px 60px rgba(31, 53, 89, .1);
+}
+
+.login-container h2 {
+  margin: 0 0 26px;
+  font-size: 25px;
+  letter-spacing: -.03em;
+}
+
+.login-container input {
+  display: block;
+  width: 100%;
+  height: 50px;
+  margin: 12px 0;
+  padding: 0 15px;
+  border: 1px solid #dce3ed;
+  border-radius: 12px;
+  background: #fbfcfe;
+  font-size: 16px;
+}
+
+.login-container input:focus {
+  border-color: #5b91f5;
+  box-shadow: 0 0 0 3px rgba(91, 145, 245, .14);
+}
+
+#login-btn {
+  width: 100%;
+  height: 50px;
+  margin-top: 12px;
+  border: 0;
+  border-radius: 12px;
+  color: #fff;
+  background: linear-gradient(135deg, #4b83ed, #3568d4);
+  box-shadow: 0 8px 18px rgba(53, 104, 212, .22);
+  font-size: 16px;
+  font-weight: 650;
+}
+
+#login-btn:active { transform: translateY(1px); }
+
+@media (max-width: 480px) {
+  #login-root { padding: 20px; }
+  .login-container { padding: 30px 22px 24px; border-radius: 20px; }
+}

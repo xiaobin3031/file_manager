@@ -5,6 +5,7 @@ user=xiaobin
 
 cd web
 npm run build
+echo "复制web文件"
 cp -r dist/* ../server/src/main/resources/static
 
 cd ../server
