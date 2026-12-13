@@ -57,7 +57,7 @@ public class FileMediaInfo {
     @Column(name = "hls_path")
     private String hlsPath;
     @Column(name = "hls_completed")
-    private Boolean hlsCompleted;
+    private Boolean hlsCompleted = Boolean.FALSE;
 
     @Column(name = "created_at", insertable = false, updatable = false)
     private LocalDateTime createdAt;

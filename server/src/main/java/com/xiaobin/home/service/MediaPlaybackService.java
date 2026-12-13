@@ -18,6 +18,7 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -247,6 +248,7 @@ public class MediaPlaybackService {
         sessions.remove(sessionId);
     }
 
+    @Transactional
     public void cleanupExpiredVariants() {
         LocalDateTime now = LocalDateTime.now();
         List<FileMediaVariant> expired = new ArrayList<>(variantDao.findByStatusAndLastAccessedAtBefore(STATUS_READY, now.minusDays(30)));
@@ -398,6 +400,7 @@ public class MediaPlaybackService {
 
     private FileMediaInfo refreshProbe(Files file, File source, long size, long modified, FileMediaInfo existing) {
         FileMediaInfo info = existing == null ? new FileMediaInfo() : existing;
+        if (info.getHlsCompleted() == null) info.setHlsCompleted(false);
         info.setFileId(file.getId());
         info.setSourceSize(size);
         info.setSourceMtimeMs(modified);
