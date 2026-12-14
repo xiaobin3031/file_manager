@@ -24,8 +24,9 @@ let activeTracks = { audioTracks: [], subtitleTracks: [] }
 let currentTask = 0
 let seeking = false
 let currentSubtitleStreamIndex = -1
-let knownDuration = 0
+let mediaDuration = 0
 let mediaRecoveryAttempts = 0
+let historySaveQueue = Promise.resolve()
 
 function apiUrl(path) {
   return `${apiBase}${path}`
@@ -118,10 +119,13 @@ async function pollSession(sessionId, taskId) {
   throw new Error('播放请求已被替换')
 }
 
-async function startMedia(audioStreamIndex = null, subtitleStreamIndex = -1, resumeAt = 0, autoplay = false) {
+async function startMedia(audioStreamIndex = null, subtitleStreamIndex = null, resumeAt = null, autoplay = false) {
   const taskId = ++currentTask
   const previousSessionId = activeSessionId
-  if (activeSessionId) video.pause()
+  if (activeSessionId) {
+    video.pause()
+    await savePlaybackProgress(activeSessionId).catch(error => console.warn('Unable to save playback history before switching tracks', error))
+  }
   clearError()
   setBusy('正在读取媒体信息…')
 
@@ -140,7 +144,8 @@ async function startMedia(audioStreamIndex = null, subtitleStreamIndex = -1, res
       : await pollSession(created.sessionId, taskId)
     if (taskId !== currentTask) return
     fillTrackOptions(ready)
-    attachPlaylist(ready, resumeAt, autoplay)
+    const targetPosition = resumeAt == null ? Number(ready.resumePositionMs || 0) / 1000 : resumeAt
+    attachPlaylist(ready, targetPosition, autoplay)
     activeSessionId = ready.sessionId
     pendingSessionId = null
     if (previousSessionId && previousSessionId !== activeSessionId) {
@@ -165,13 +170,20 @@ async function attachPlaylist(dto, resumeAt, autoplay) {
   video.querySelectorAll('track').forEach(track => track.remove())
   video.load()
   currentSubtitleStreamIndex = Number(dto.selectedSubtitleStreamIndex ?? -1)
-  knownDuration = Number(dto.durationMs) > 0 ? Number(dto.durationMs) / 1000 : 0
-  if (knownDuration) $('#duration').textContent = formatTime(knownDuration)
+  mediaDuration = Number(dto.durationMs) > 0 ? Number(dto.durationMs) / 1000 : 0
+  seekBar.value = '0'
+  seekBar.style.setProperty('--played', '0%')
+  seekBar.style.setProperty('--buffered', '0%')
+  if (mediaDuration) $('#duration').textContent = formatTime(mediaDuration)
   setBusy('正在打开播放清单…', 100)
 
   const source = apiUrl(dto.playlistUrl)
   const onMetadata = () => {
     video.removeEventListener('loadedmetadata', onMetadata)
+    if (!mediaDuration && Number.isFinite(video.duration) && video.duration > 0) {
+      mediaDuration = video.duration
+      $('#duration').textContent = formatTime(mediaDuration)
+    }
     const duration = effectiveDuration()
     if (resumeAt > 0 && Number.isFinite(duration)) {
       video.currentTime = Math.min(resumeAt, Math.max(0, duration - 0.25))
@@ -263,7 +275,22 @@ function togglePlay() {
 }
 
 function effectiveDuration() {
-  return Number.isFinite(video.duration) && video.duration > 0 ? video.duration : knownDuration
+  return mediaDuration || (Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0)
+}
+
+function updateSeekAppearance(position = video.currentTime) {
+  const duration = effectiveDuration()
+  if (!Number.isFinite(duration) || duration <= 0) return
+  const played = Math.max(0, Math.min(100, position / duration * 100))
+  let bufferedEnd = 0
+  try {
+    for (let i = 0; i < video.buffered.length; i++) {
+      bufferedEnd = Math.max(bufferedEnd, video.buffered.end(i))
+    }
+  } catch (_) {}
+  const buffered = Math.max(played, Math.max(0, Math.min(100, bufferedEnd / duration * 100)))
+  seekBar.style.setProperty('--played', `${played}%`)
+  seekBar.style.setProperty('--buffered', `${buffered}%`)
 }
 
 playButton.addEventListener('click', togglePlay)
@@ -276,13 +303,22 @@ video.addEventListener('timeupdate', () => {
   if (!seeking && Number.isFinite(duration) && duration > 0) {
     seekBar.value = String(Math.round(video.currentTime / duration * 1000))
   }
+  updateSeekAppearance()
 })
 video.addEventListener('durationchange', () => {
-  if (Number.isFinite(video.duration) && video.duration > 0) knownDuration = video.duration
-  $('#duration').textContent = formatTime(effectiveDuration())
+  if (!mediaDuration && Number.isFinite(video.duration) && video.duration > 0) {
+    mediaDuration = video.duration
+    $('#duration').textContent = formatTime(mediaDuration)
+  }
+  updateSeekAppearance()
 })
+video.addEventListener('progress', () => updateSeekAppearance())
+video.addEventListener('loadedmetadata', () => updateSeekAppearance())
+video.addEventListener('seeked', () => updateSeekAppearance())
 video.addEventListener('waiting', () => { if (!video.paused) setBusy('正在缓冲…', 100) })
 video.addEventListener('playing', () => { mediaRecoveryAttempts = 0; stageMessage.hidden = true; clearError() })
+video.addEventListener('pause', () => { savePlaybackProgress().catch(error => console.warn('Unable to save playback history', error)) })
+video.addEventListener('ended', () => { savePlaybackProgress(activeSessionId, true).catch(error => console.warn('Unable to save completed playback history', error)) })
 video.addEventListener('error', () => {
   const mediaError = video.error
   if (!mediaError) return
@@ -297,7 +333,9 @@ seekBar.addEventListener('input', () => {
   seeking = true
   const duration = effectiveDuration()
   if (Number.isFinite(duration)) {
-    $('#current-time').textContent = formatTime(Number(seekBar.value) / 1000 * duration)
+    const previewPosition = Number(seekBar.value) / 1000 * duration
+    $('#current-time').textContent = formatTime(previewPosition)
+    updateSeekAppearance(previewPosition)
   }
 })
 seekBar.addEventListener('change', () => {
@@ -315,6 +353,27 @@ $('#fullscreen-button').addEventListener('click', () => {
   else (target.requestFullscreen || target.webkitRequestFullscreen)?.call(target)
 })
 $('#back-button').addEventListener('click', () => window.history.back())
+
+async function savePlaybackProgress(sessionId = activeSessionId, completed = false) {
+  if (!sessionId || !Number.isFinite(video.currentTime)) return
+  const body = JSON.stringify({
+    positionMs: Math.max(0, Math.floor(video.currentTime * 1000)),
+    audioStreamIndex: audioSelect.value === '' ? -1 : Number(audioSelect.value),
+    subtitleStreamIndex: subtitleSelect.value === '' ? -1 : Number(subtitleSelect.value),
+    completed
+  })
+  historySaveQueue = historySaveQueue.catch(() => {}).then(() => api(`/media-player/sessions/${encodeURIComponent(sessionId)}/history`, {
+    method: 'PUT',
+    body
+  }))
+  return historySaveQueue
+}
+
+window.setInterval(() => {
+  if (!video.paused && activeSessionId) {
+    savePlaybackProgress().catch(error => console.warn('Unable to save playback history', error))
+  }
+}, 10000)
 
 audioSelect.addEventListener('change', () => {
   if (!activeSessionId) return
@@ -343,8 +402,22 @@ document.addEventListener('keydown', event => {
 })
 
 window.addEventListener('pagehide', () => {
-  for (const sessionId of new Set([activeSessionId, pendingSessionId].filter(Boolean))) {
-    fetch(apiUrl(`/media-player/sessions/${encodeURIComponent(sessionId)}`), { method: 'DELETE', keepalive: true }).catch(() => {})
+  if (activeSessionId && Number.isFinite(video.currentTime)) {
+    const body = JSON.stringify({
+      positionMs: Math.max(0, Math.floor(video.currentTime * 1000)),
+      audioStreamIndex: audioSelect.value === '' ? -1 : Number(audioSelect.value),
+      subtitleStreamIndex: subtitleSelect.value === '' ? -1 : Number(subtitleSelect.value),
+      completed: false
+    })
+    fetch(apiUrl(`/media-player/sessions/${encodeURIComponent(activeSessionId)}/history`), {
+      method: 'PUT',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body
+    }).catch(() => {})
+  }
+  if (pendingSessionId) {
+    fetch(apiUrl(`/media-player/sessions/${encodeURIComponent(pendingSessionId)}`), { method: 'DELETE', keepalive: true }).catch(() => {})
   }
 })
 

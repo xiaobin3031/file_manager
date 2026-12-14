@@ -3,6 +3,7 @@ package com.xiaobin.home.controller;
 import com.xiaobin.home.dto.ApiResponse;
 import com.xiaobin.home.dto.media.MediaSessionDTO;
 import com.xiaobin.home.dto.media.MediaSessionRequest;
+import com.xiaobin.home.dto.media.MediaPlaybackProgressRequest;
 import com.xiaobin.home.dto.login.LoginUser;
 import com.xiaobin.home.service.LoginService;
 import com.xiaobin.home.service.MediaPlaybackService;
@@ -46,6 +47,15 @@ public class MediaPlayerController {
     @DeleteMapping("/sessions/{sessionId}")
     public ApiResponse closeSession(@PathVariable String sessionId) {
         playbackService.closeSession(sessionId);
+        return ApiResponse.ok();
+    }
+
+    @PutMapping("/sessions/{sessionId}/history")
+    public ApiResponse savePlaybackProgress(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+                                            @PathVariable String sessionId,
+                                            @RequestBody MediaPlaybackProgressRequest request) {
+        LoginUser user = loginService.getLoginUser(extractToken(authorization));
+        playbackService.savePlaybackProgress(sessionId, user.getId(), request);
         return ApiResponse.ok();
     }
 

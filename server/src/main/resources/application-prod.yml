@@ -10,6 +10,10 @@ spring:
   application:
     name: home
 
+media:
+  hls-cache-mode: memory
+  hls-memory-path: /dev/shm/file-manager/media-play
+
 ftp:
   root-path: "/home/xiaobin/mnt/wd12t/.cloud_storage"
   media-play-path: "/home/xiaobin/mnt/wd12t/.media-play"

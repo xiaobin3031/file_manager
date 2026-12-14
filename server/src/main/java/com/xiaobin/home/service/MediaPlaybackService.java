@@ -5,16 +5,20 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xiaobin.home.config.FtpConfig;
 import com.xiaobin.home.dto.media.MediaSessionDTO;
 import com.xiaobin.home.dto.media.MediaSessionRequest;
+import com.xiaobin.home.dto.media.MediaPlaybackProgressRequest;
 import com.xiaobin.home.dto.media.MediaTrackDTO;
 import com.xiaobin.home.entity.FileMediaInfo;
+import com.xiaobin.home.entity.FileMediaPlayHistory;
 import com.xiaobin.home.entity.FileMediaStream;
 import com.xiaobin.home.entity.FileMediaVariant;
 import com.xiaobin.home.entity.Files;
 import com.xiaobin.home.repository.FileMediaInfoDao;
+import com.xiaobin.home.repository.FileMediaPlayHistoryDao;
 import com.xiaobin.home.repository.FileMediaStreamDao;
 import com.xiaobin.home.repository.FileMediaVariantDao;
 import com.xiaobin.home.repository.FilesDao;
 import jakarta.annotation.PreDestroy;
+import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -53,6 +57,7 @@ public class MediaPlaybackService {
 
     private final FilesDao filesDao;
     private final FileMediaInfoDao mediaInfoDao;
+    private final FileMediaPlayHistoryDao playHistoryDao;
     private final FileMediaStreamDao mediaStreamDao;
     private final FileMediaVariantDao variantDao;
     private final ObjectMapper objectMapper;
@@ -67,19 +72,48 @@ public class MediaPlaybackService {
     private String ffmpegPath;
     @Value("${media.ffprobe-path:ffprobe}")
     private String ffprobePath;
+    @Value("${media.hls-cache-mode:memory}")
+    private String hlsCacheMode;
+    @Value("${media.hls-memory-path:/dev/shm/file-manager/media-play}")
+    private String hlsMemoryPath;
+    private Path memoryCacheRoot;
 
     public MediaPlaybackService(FilesDao filesDao,
                                 FileMediaInfoDao mediaInfoDao,
+                                FileMediaPlayHistoryDao playHistoryDao,
                                 FileMediaStreamDao mediaStreamDao,
                                 FileMediaVariantDao variantDao,
                                 ObjectMapper objectMapper,
                                 FtpConfig ftpConfig) {
         this.filesDao = filesDao;
         this.mediaInfoDao = mediaInfoDao;
+        this.playHistoryDao = playHistoryDao;
         this.mediaStreamDao = mediaStreamDao;
         this.variantDao = variantDao;
         this.objectMapper = objectMapper;
         this.ftpConfig = ftpConfig;
+    }
+
+    @PostConstruct
+    public void validateHlsCacheConfiguration() {
+        if (isMemoryCacheMode()) {
+            memoryCacheRoot = Path.of(hlsMemoryPath).toAbsolutePath().normalize();
+            try {
+                java.nio.file.Files.createDirectories(memoryCacheRoot);
+                String storeType = java.nio.file.Files.getFileStore(memoryCacheRoot).type().toLowerCase();
+                if (!storeType.equals("tmpfs") && !storeType.equals("ramfs") && !storeType.equals("memfs")) {
+                    throw new IllegalStateException("media.hls-memory-path 必须位于 tmpfs/ramfs 内存文件系统，当前文件系统类型=" + storeType);
+                }
+            } catch (IOException e) {
+                throw new IllegalStateException("无法初始化 HLS 内存缓存目录：" + memoryCacheRoot, e);
+            }
+        } else if ("disk".equalsIgnoreCase(hlsCacheMode)) {
+            if (ftpConfig.getMediaPlayPath() == null || ftpConfig.getMediaPlayPath().isBlank()) {
+                throw new IllegalStateException("磁盘缓存模式需要配置 ftp.media-play-path");
+            }
+        } else {
+            throw new IllegalStateException("media.hls-cache-mode 仅支持 memory 或 disk");
+        }
     }
 
     public MediaSessionDTO createSession(MediaSessionRequest request, Integer userId) {
@@ -94,19 +128,26 @@ public class MediaPlaybackService {
         List<FileMediaStream> audioStreams = streams.stream().filter(s -> "audio".equals(s.getStreamType())).toList();
         List<FileMediaStream> subtitleStreams = streams.stream().filter(s -> "subtitle".equals(s.getStreamType())).toList();
         if (info.getVideoStreamIndex() == null) throw new IllegalArgumentException("文件中没有可播放的视频轨道");
+        FileMediaPlayHistory history = playHistoryDao.findByUserIdAndFileId(userId, file.getId()).orElse(null);
 
-        int selectedAudio = request.getAudioStreamIndex() == null
-                ? audioStreams.stream().filter(s -> Boolean.TRUE.equals(s.getDefaultTrack())).map(FileMediaStream::getStreamIndex).findFirst()
-                    .orElse(audioStreams.isEmpty() ? -1 : audioStreams.getFirst().getStreamIndex())
-                : request.getAudioStreamIndex();
+        Integer historyAudio = history == null ? null : history.getAudioStreamIndex();
+        boolean historyAudioValid = historyAudio != null && (historyAudio == -1
+                || audioStreams.stream().anyMatch(s -> s.getStreamIndex().equals(historyAudio)));
+        int selectedAudio = request.getAudioStreamIndex() != null ? request.getAudioStreamIndex()
+                : historyAudioValid ? historyAudio
+                : audioStreams.stream().filter(s -> Boolean.TRUE.equals(s.getDefaultTrack())).map(FileMediaStream::getStreamIndex).findFirst()
+                    .orElse(audioStreams.isEmpty() ? -1 : audioStreams.getFirst().getStreamIndex());
         if (selectedAudio != -1 && audioStreams.stream().noneMatch(s -> s.getStreamIndex().equals(selectedAudio))) {
             throw new IllegalArgumentException("所选音轨不存在");
         }
 
-        int selectedSubtitle = request.getSubtitleStreamIndex() == null
-                ? subtitleStreams.stream().filter(s -> Boolean.TRUE.equals(s.getDefaultTrack()) && isSelectableSubtitle(s.getCodecName()))
-                    .map(FileMediaStream::getStreamIndex).findFirst().orElse(-1)
-                : request.getSubtitleStreamIndex();
+        Integer historySubtitle = history == null ? null : history.getSubtitleStreamIndex();
+        boolean historySubtitleValid = historySubtitle != null && (historySubtitle == -1
+                || subtitleStreams.stream().anyMatch(s -> s.getStreamIndex().equals(historySubtitle) && isSelectableSubtitle(s.getCodecName())));
+        int selectedSubtitle = request.getSubtitleStreamIndex() != null ? request.getSubtitleStreamIndex()
+                : historySubtitleValid ? historySubtitle
+                : subtitleStreams.stream().filter(s -> Boolean.TRUE.equals(s.getDefaultTrack()) && isSelectableSubtitle(s.getCodecName()))
+                    .map(FileMediaStream::getStreamIndex).findFirst().orElse(-1);
         int burnInSubtitleIndex = -1;
         if (selectedSubtitle != -1) {
             FileMediaStream subtitle = subtitleStreams.stream().filter(s -> s.getStreamIndex().equals(selectedSubtitle)).findFirst()
@@ -155,10 +196,16 @@ public class MediaPlaybackService {
         if (cacheComplete) variantDao.save(variant);
         else startTranscode(variantKey, file, info, selectedAudio, selectedBurnInSubtitleIndex, outputDir);
 
+        long resumePositionMs = history == null || Boolean.TRUE.equals(history.getCompleted()) ? 0L
+                : Math.max(0L, history.getPositionMs() == null ? 0L : history.getPositionMs());
+        if (info.getDurationMs() != null && info.getDurationMs() > 0) {
+            resumePositionMs = Math.min(resumePositionMs, Math.max(0L, info.getDurationMs() - 1000L));
+        }
         String sessionId = UUID.randomUUID().toString();
-        sessions.put(sessionId, new PlaybackSession(variantKey, file.getId(), LocalDateTime.now(), info.getDurationMs(), selectedAudio, selectedSubtitle));
+        sessions.put(sessionId, new PlaybackSession(variantKey, file.getId(), userId, LocalDateTime.now(), info.getDurationMs(),
+                selectedAudio, selectedSubtitle, resumePositionMs));
         purgeExpiredSessions();
-        return sessionDto(sessionId, variant, info, audioStreams, subtitleStreams, selectedAudio, selectedSubtitle);
+        return sessionDto(sessionId, variant, info, audioStreams, subtitleStreams, selectedAudio, selectedSubtitle, resumePositionMs);
     }
 
     public MediaSessionDTO getSession(String sessionId) {
@@ -169,7 +216,7 @@ public class MediaPlaybackService {
         return sessionDto(sessionId, variant, info,
                 streams.stream().filter(s -> "audio".equals(s.getStreamType())).toList(),
                 streams.stream().filter(s -> "subtitle".equals(s.getStreamType())).toList(),
-                session.selectedAudioStreamIndex(), session.selectedSubtitleStreamIndex());
+                session.selectedAudioStreamIndex(), session.selectedSubtitleStreamIndex(), session.resumePositionMs());
     }
 
     public Path getHlsFile(String sessionId, String filename) {
@@ -249,10 +296,38 @@ public class MediaPlaybackService {
     }
 
     @Transactional
+    public void savePlaybackProgress(String sessionId, Integer userId, MediaPlaybackProgressRequest request) {
+        PlaybackSession session = requireSession(sessionId);
+        if (!session.userId().equals(userId)) throw new IllegalArgumentException("播放会话不存在或无权访问");
+
+        long positionMs = Math.max(0L, request.getPositionMs() == null ? 0L : request.getPositionMs());
+        Long durationMs = session.durationMs();
+        if (durationMs != null && durationMs > 0) positionMs = Math.min(positionMs, durationMs);
+        boolean completed = Boolean.TRUE.equals(request.getCompleted())
+                || (durationMs != null && durationMs > 0 && positionMs >= durationMs - 3000L);
+
+        FileMediaPlayHistory history = playHistoryDao.findByUserIdAndFileId(userId, session.fileId())
+                .orElseGet(FileMediaPlayHistory::new);
+        history.setUserId(userId);
+        history.setFileId(session.fileId());
+        history.setPositionMs(positionMs);
+        history.setDurationMs(durationMs);
+        history.setLastPlayedAt(LocalDateTime.now());
+        history.setCompleted(completed);
+        history.setAudioStreamIndex(request.getAudioStreamIndex() == null
+                ? session.selectedAudioStreamIndex() : request.getAudioStreamIndex());
+        history.setSubtitleStreamIndex(request.getSubtitleStreamIndex() == null
+                ? session.selectedSubtitleStreamIndex() : request.getSubtitleStreamIndex());
+        playHistoryDao.save(history);
+    }
+
+    @Transactional
     public void cleanupExpiredVariants() {
         LocalDateTime now = LocalDateTime.now();
-        List<FileMediaVariant> expired = new ArrayList<>(variantDao.findByStatusAndLastAccessedAtBefore(STATUS_READY, now.minusDays(30)));
-        expired.addAll(variantDao.findByStatusAndCompletedAtBefore(STATUS_FAILED, now.minusDays(2)));
+        boolean memoryMode = isMemoryCacheMode();
+        List<FileMediaVariant> expired = new ArrayList<>(variantDao.findByStatusAndLastAccessedAtBefore(
+                STATUS_READY, now.minusHours(memoryMode ? 6 : 24 * 30)));
+        expired.addAll(variantDao.findByStatusAndCompletedAtBefore(STATUS_FAILED, now.minusHours(memoryMode ? 1 : 24 * 2)));
         for (FileMediaVariant variant : expired) {
             String key = variant.getVariantKey();
             if (key == null || !key.matches("[a-fA-F0-9]{64}") || jobs.containsKey(key)) continue;
@@ -267,7 +342,7 @@ public class MediaPlaybackService {
 
     private MediaSessionDTO sessionDto(String sessionId, FileMediaVariant variant, FileMediaInfo info,
                                        List<FileMediaStream> audioStreams, List<FileMediaStream> subtitleStreams,
-                                       int selectedAudio, int selectedSubtitle) {
+                                       int selectedAudio, int selectedSubtitle, Long resumePositionMs) {
         int variantStatus = variant.getStatus() == null ? STATUS_QUEUED : variant.getStatus();
         boolean hasPlayableSegments = variantStatus == STATUS_RUNNING && hasPlayableSegments(variant.getFileId(), variant.getVariantKey());
         String status = switch (variantStatus) {
@@ -284,7 +359,8 @@ public class MediaPlaybackService {
         return new MediaSessionDTO(sessionId, status, variant.getProgressPercent(), playlist, subtitle,
                 info.getDurationMs(), selectedAudio, selectedSubtitle,
                 audioStreams.stream().map(this::toTrackDTO).toList(),
-                subtitleStreams.stream().filter(s -> isSelectableSubtitle(s.getCodecName())).map(this::toTrackDTO).toList(), variant.getErrorMessage());
+                subtitleStreams.stream().filter(s -> isSelectableSubtitle(s.getCodecName())).map(this::toTrackDTO).toList(),
+                variant.getErrorMessage(), resumePositionMs);
     }
 
     private boolean hasPlayableSegments(Long fileId, String variantKey) {
@@ -626,11 +702,22 @@ public class MediaPlaybackService {
     }
 
     private Path cacheDirectory(Long fileId, String variantKey) {
-        String basePath = ftpConfig.getMediaPlayPath();
+        String basePath;
+        if (isMemoryCacheMode()) {
+            basePath = memoryCacheRoot.toString();
+        } else if ("disk".equalsIgnoreCase(hlsCacheMode)) {
+            basePath = ftpConfig.getMediaPlayPath();
+        } else {
+            throw new IllegalStateException("media.hls-cache-mode 仅支持 memory 或 disk");
+        }
         if (basePath == null || basePath.isBlank()) {
             throw new IllegalStateException("ftp.media-play-path 未配置");
         }
         return Path.of(basePath, String.valueOf(fileId), variantKey).toAbsolutePath().normalize();
+    }
+
+    private boolean isMemoryCacheMode() {
+        return "memory".equalsIgnoreCase(hlsCacheMode);
     }
 
     private void updateHlsCacheInfo(Long fileId, Path path, boolean completed) {
@@ -733,8 +820,8 @@ public class MediaPlaybackService {
         subtitleExecutor.shutdownNow();
     }
 
-    private record PlaybackSession(String variantKey, Long fileId, LocalDateTime createdAt, Long durationMs,
-                                   Integer selectedAudioStreamIndex, Integer selectedSubtitleStreamIndex) {}
+    private record PlaybackSession(String variantKey, Long fileId, Integer userId, LocalDateTime createdAt, Long durationMs,
+                                   Integer selectedAudioStreamIndex, Integer selectedSubtitleStreamIndex, Long resumePositionMs) {}
 
     private record HlsResumePoint(double resumeSeconds, long startNumber, boolean append) {}
 }

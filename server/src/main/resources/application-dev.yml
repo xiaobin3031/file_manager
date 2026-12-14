@@ -8,6 +8,9 @@ spring:
     show-sql: true
     open-in-view: false
 
+media:
+  hls-cache-mode: disk
+
 ftp:
   root-path: "/Users/lixiaolin/Documents"
   media-play-path: "/tmp/media-play"

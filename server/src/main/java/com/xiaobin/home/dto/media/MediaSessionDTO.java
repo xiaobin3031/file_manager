@@ -14,5 +14,6 @@ public record MediaSessionDTO(
         Integer selectedSubtitleStreamIndex,
         List<MediaTrackDTO> audioTracks,
         List<MediaTrackDTO> subtitleTracks,
-        String error
+        String error,
+        Long resumePositionMs
 ) {}
