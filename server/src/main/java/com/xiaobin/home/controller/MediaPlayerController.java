@@ -50,6 +50,16 @@ public class MediaPlayerController {
         return ApiResponse.ok();
     }
 
+    @PostMapping("/sessions/{sessionId}/close")
+    public ApiResponse saveProgressAndCloseSession(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+                                                   @PathVariable String sessionId,
+                                                   @RequestBody MediaPlaybackProgressRequest request) {
+        LoginUser user = loginService.getLoginUser(extractToken(authorization));
+        playbackService.savePlaybackProgress(sessionId, user.getId(), request);
+        playbackService.closeSession(sessionId);
+        return ApiResponse.ok();
+    }
+
     @PutMapping("/sessions/{sessionId}/history")
     public ApiResponse savePlaybackProgress(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
                                             @PathVariable String sessionId,

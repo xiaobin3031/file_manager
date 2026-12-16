@@ -409,8 +409,8 @@ window.addEventListener('pagehide', () => {
       subtitleStreamIndex: subtitleSelect.value === '' ? -1 : Number(subtitleSelect.value),
       completed: false
     })
-    fetch(apiUrl(`/media-player/sessions/${encodeURIComponent(activeSessionId)}/history`), {
-      method: 'PUT',
+    fetch(apiUrl(`/media-player/sessions/${encodeURIComponent(activeSessionId)}/close`), {
+      method: 'POST',
       keepalive: true,
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body

@@ -683,3 +683,267 @@ footer {
   #ops { justify-content: flex-start; }
   #ops > span { width: 38px; min-width: 38px; height: 38px; }
 }
+
+/* Blue-gray glass theme for the file browser */
+:root {
+  --header-height: 68px;
+  --footer-height: 38px;
+  --glass-fill: rgba(247, 250, 255, .66);
+  --glass-fill-strong: rgba(250, 252, 255, .82);
+  --glass-line: rgba(255, 255, 255, .86);
+  --glass-shadow: 0 10px 32px rgba(74, 102, 143, .10), inset 0 1px 0 rgba(255, 255, 255, .9);
+  --glass-accent: #5d91d6;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+header {
+  position: relative;
+  z-index: 5;
+  height: auto;
+  min-height: var(--header-height);
+  flex: none;
+  flex-wrap: wrap;
+  align-content: center;
+  padding: 10px 20px;
+  gap: 14px;
+}
+
+section {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  margin-top: 10px;
+}
+
+#ops {
+  flex: none;
+  gap: 5px;
+  padding: 6px 9px;
+  border: 1px solid var(--glass-line);
+  border-radius: 17px;
+  background: var(--glass-fill);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: blur(18px) saturate(145%);
+}
+
+#ops > span {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 10px;
+  background-size: 19px 19px;
+  background-color: rgba(224, 235, 249, .34);
+  transition: background-color .16s ease, transform .16s ease, box-shadow .16s ease;
+}
+
+#ops > span:hover {
+  background-color: rgba(206, 224, 247, .68);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.9);
+  transform: translateY(-1px);
+}
+
+#bread {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 46px;
+  flex: 1 1 420px;
+  overflow: visible;
+  padding: 0 16px;
+  border: 1px solid var(--glass-line);
+  border-radius: 15px;
+  background: var(--glass-fill);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: blur(18px) saturate(145%);
+  color: #52647c;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#app .file-item {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+
+#app .file-item:hover {
+  border-color: rgba(255, 255, 255, .76);
+  background: rgba(248, 251, 255, .34);
+  box-shadow: 0 8px 24px rgba(73, 104, 150, .08), inset 0 1px 0 rgba(255,255,255,.86);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  backdrop-filter: blur(12px) saturate(135%);
+  transform: translateY(-2px);
+}
+
+#app .file-item.selected {
+  border-color: rgba(96, 151, 221, .36);
+  background: rgba(214, 232, 255, .48);
+  box-shadow: 0 0 0 1px rgba(103, 157, 224, .12), 0 9px 24px rgba(74, 125, 189, .12),
+    inset 0 1px 0 rgba(255,255,255,.92);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  backdrop-filter: blur(14px) saturate(145%);
+}
+
+#app .file-item.dir .file-sample {
+  border-radius: 12px;
+  background-color: rgba(217, 232, 251, .24);
+}
+
+#app .file-item .file-name {
+  color: #26364b;
+}
+
+footer {
+  position: relative;
+  z-index: 4;
+  height: var(--footer-height);
+  flex: none;
+  border-top: 1px solid rgba(255, 255, 255, .78);
+  background: rgba(244, 248, 253, .68);
+  box-shadow: 0 -5px 22px rgba(70, 96, 132, .045), inset 0 1px 0 rgba(255,255,255,.82);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  color: #5c6d83;
+}
+
+.modal-overlay {
+  background: rgba(47, 64, 88, .24);
+  -webkit-backdrop-filter: blur(7px) saturate(115%);
+  backdrop-filter: blur(7px) saturate(115%);
+}
+
+.modal-overlay .modal {
+  border: 1px solid rgba(255, 255, 255, .88);
+  background: rgba(246, 250, 255, .88);
+  box-shadow: 0 24px 70px rgba(46, 69, 101, .2), inset 0 1px 0 rgba(255,255,255,.92);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  backdrop-filter: blur(24px) saturate(150%);
+}
+
+.modal-overlay .modal-header {
+  background: rgba(248, 251, 255, .66);
+  border-bottom-color: rgba(179, 196, 219, .32);
+}
+
+.modal-overlay input,
+.modal-overlay textarea,
+.modal-overlay select {
+  border: 1px solid rgba(155, 177, 207, .52);
+  background: rgba(255, 255, 255, .72);
+  color: #23344a;
+}
+
+.modal-overlay button {
+  border: 1px solid rgba(255, 255, 255, .88);
+  background: rgba(225, 237, 252, .78);
+  color: #263c58;
+  box-shadow: 0 3px 10px rgba(57, 91, 137, .08), inset 0 1px 0 rgba(255,255,255,.9);
+}
+
+.modal-overlay button:hover {
+  background: rgba(207, 226, 250, .92);
+}
+
+@media (max-width: 700px) {
+  :root {
+    --header-height: auto;
+    --footer-height: 42px;
+  }
+
+  header {
+    height: auto;
+    padding: 9px 12px 10px;
+    gap: 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, .78);
+    border-radius: 0 0 18px 18px;
+    background: rgba(235, 243, 253, .74);
+    box-shadow: 0 8px 26px rgba(61, 88, 126, .09), inset 0 1px 0 rgba(255,255,255,.9);
+    -webkit-backdrop-filter: blur(20px) saturate(145%);
+    backdrop-filter: blur(20px) saturate(145%);
+  }
+
+  #ops {
+    padding: 5px 6px;
+    border-radius: 15px;
+    background: rgba(250, 252, 255, .68);
+  }
+
+  #ops > span {
+    border: 1px solid rgba(255, 255, 255, .64);
+    background-color: rgba(220, 233, 250, .48);
+  }
+
+  #ops > span:active {
+    background-color: rgba(190, 215, 246, .82);
+    transform: scale(.96);
+  }
+
+  #bread {
+    min-height: 36px;
+    flex: none;
+    padding: 8px 11px;
+    overflow: visible;
+    border-radius: 12px;
+    border-color: rgba(255,255,255,.82);
+    background: rgba(250, 252, 255, .55);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.85);
+    color: #52647c;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  #bread > span.path:last-child { color: #263b55; }
+
+  section {
+    background: transparent;
+  }
+
+  #app .file-item {
+    border-color: rgba(255, 255, 255, .76);
+    background: rgba(248, 251, 255, .48);
+    box-shadow: 0 6px 18px rgba(66, 95, 137, .07), inset 0 1px 0 rgba(255,255,255,.88);
+    -webkit-backdrop-filter: blur(12px) saturate(135%);
+    backdrop-filter: blur(12px) saturate(135%);
+  }
+
+  #app .file-item:hover {
+    transform: none;
+  }
+
+  #app .file-item.selected {
+    border-color: rgba(83, 146, 220, .46);
+    background: rgba(216, 234, 255, .66);
+    box-shadow: 0 0 0 1px rgba(93, 145, 214, .16), 0 8px 20px rgba(74, 125, 189, .14),
+      inset 0 1px 0 rgba(255,255,255,.95);
+  }
+
+  #app .file-item .file-sample {
+    background-color: rgba(214, 230, 250, .38);
+  }
+
+  #app .file-item.dir .file-sample {
+    background-color: rgba(204, 224, 248, .44);
+  }
+
+  footer {
+    border-top-color: rgba(255,255,255,.82);
+    border-radius: 15px 15px 0 0;
+    background: rgba(239, 246, 254, .76);
+    box-shadow: 0 -6px 22px rgba(62, 89, 127, .07), inset 0 1px 0 rgba(255,255,255,.9);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    backdrop-filter: blur(18px) saturate(145%);
+  }
+
+  .modal-overlay .modal {
+    background: rgba(244, 249, 255, .92);
+  }
+}

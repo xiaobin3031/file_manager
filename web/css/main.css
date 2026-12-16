@@ -31,7 +31,10 @@ button {
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: #1f2937;
-  background: #f5f7fb;
+  color: #1d2a3b;
+  background:
+    radial-gradient(ellipse at 8% 0%, rgba(190, 216, 248, .46), transparent 38%),
+    radial-gradient(ellipse at 92% 12%, rgba(211, 226, 246, .62), transparent 34%),
+    linear-gradient(145deg, #f3f7fc 0%, #eaf1fa 52%, #f5f8fc 100%);
   -webkit-tap-highlight-color: transparent;
 }

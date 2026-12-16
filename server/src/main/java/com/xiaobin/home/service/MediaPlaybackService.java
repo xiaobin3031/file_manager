@@ -66,6 +66,8 @@ public class MediaPlaybackService {
     private final ExecutorService subtitleExecutor = Executors.newFixedThreadPool(1);
     private final Map<String, PlaybackSession> sessions = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<Void>> jobs = new ConcurrentHashMap<>();
+    private final Map<String, Process> ffmpegProcesses = new ConcurrentHashMap<>();
+    private final java.util.Set<String> cancelledVariants = ConcurrentHashMap.newKeySet();
     private final Map<String, CompletableFuture<Path>> subtitleJobs = new ConcurrentHashMap<>();
 
     @Value("${media.ffmpeg-path:ffmpeg}")
@@ -292,7 +294,22 @@ public class MediaPlaybackService {
     }
 
     public void closeSession(String sessionId) {
-        sessions.remove(sessionId);
+        PlaybackSession closed = sessions.remove(sessionId);
+        if (closed == null) return;
+        boolean stillInUse = sessions.values().stream().anyMatch(session -> session.variantKey().equals(closed.variantKey()));
+        if (!stillInUse) {
+            cancelledVariants.add(closed.variantKey());
+            Process process = ffmpegProcesses.get(closed.variantKey());
+            if (process != null && process.isAlive()) {
+                process.destroy();
+                try {
+                    if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    process.destroyForcibly();
+                }
+            }
+        }
     }
 
     @Transactional
@@ -558,6 +575,7 @@ public class MediaPlaybackService {
     private void startTranscode(String key, Files file, FileMediaInfo info, int audioIndex, int burnInSubtitleIndex, Path outputDir) {
         synchronized (jobs) {
             if (jobs.containsKey(key)) return;
+            cancelledVariants.remove(key);
             try {
                 java.nio.file.Files.createDirectories(outputDir);
                 FileMediaVariant variant = variantDao.findById(key).orElse(null);
@@ -579,7 +597,12 @@ public class MediaPlaybackService {
             CompletableFuture<Void> job = CompletableFuture.runAsync(
                     () -> transcode(key, file, info, audioIndex, burnInSubtitleIndex, outputDir), transcodeExecutor);
             jobs.put(key, job);
-            job.whenComplete((unused, error) -> jobs.remove(key, job));
+            job.whenComplete((unused, error) -> {
+                jobs.remove(key, job);
+                boolean shouldResume = cancelledVariants.remove(key)
+                        && sessions.values().stream().anyMatch(session -> session.variantKey().equals(key));
+                if (shouldResume) startTranscode(key, file, info, audioIndex, burnInSubtitleIndex, outputDir);
+            });
         }
     }
 
@@ -595,7 +618,8 @@ public class MediaPlaybackService {
             variantDao.save(variant);
             updateHlsCacheInfo(file.getId(), outputDir, false);
 
-            List<String> command = new ArrayList<>(List.of(ffmpegPath, "-hide_banner", "-y"));
+            // Keep conversion close to playback demand instead of racing through the full source.
+            List<String> command = new ArrayList<>(List.of(ffmpegPath, "-hide_banner", "-y", "-re"));
             if (resumePoint.resumeSeconds() > 0) {
                 command.addAll(List.of("-copyts", "-ss", BigDecimal.valueOf(resumePoint.resumeSeconds()).stripTrailingZeros().toPlainString()));
             }
@@ -661,6 +685,14 @@ public class MediaPlaybackService {
             variantDao.save(variant);
             updateHlsCacheInfo(file.getId(), outputDir, true);
         } catch (Exception e) {
+            if (cancelledVariants.contains(key)) {
+                log.info("Stopped HLS generation after last session closed, fileId={}, variant={}", file.getId(), key);
+                variant.setStatus(STATUS_QUEUED);
+                variant.setErrorMessage(null);
+                variantDao.save(variant);
+                updateHlsCacheInfo(file.getId(), outputDir, false);
+                return;
+            }
             log.error("ffmpeg transcode failed for fileId={}, variant={}", file.getId(), key, e);
             variant.setStatus(STATUS_FAILED);
             variant.setErrorMessage(e.getMessage());
@@ -672,6 +704,8 @@ public class MediaPlaybackService {
 
     private void runFfmpegWithProgress(List<String> command, Long durationMs, FileMediaVariant variant) throws IOException, InterruptedException {
         Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        ffmpegProcesses.put(variant.getVariantKey(), process);
+        if (cancelledVariants.contains(variant.getVariantKey())) process.destroy();
         BigDecimal lastSavedProgress = BigDecimal.valueOf(-1);
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
             String line;
@@ -690,8 +724,12 @@ public class MediaPlaybackService {
                 if (line.startsWith("Error")) log.warn("ffmpeg: {}", line);
             }
         }
-        int exit = process.waitFor();
-        if (exit != 0) throw new IOException("ffmpeg exited with " + exit);
+        try {
+            int exit = process.waitFor();
+            if (exit != 0) throw new IOException("ffmpeg exited with " + exit);
+        } finally {
+            ffmpegProcesses.remove(variant.getVariantKey(), process);
+        }
     }
 
     private void runCommand(List<String> command) throws IOException, InterruptedException {
@@ -816,6 +854,7 @@ public class MediaPlaybackService {
 
     @PreDestroy
     public void shutdown() {
+        ffmpegProcesses.values().forEach(Process::destroyForcibly);
         transcodeExecutor.shutdownNow();
         subtitleExecutor.shutdownNow();
     }
