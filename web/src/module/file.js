@@ -71,10 +71,8 @@ export const refreshDirs = (dirs) => {
     $app.removeChild($app.firstChild)
   }
 
-  for(let i=0;i<files.length;i++) {
-    const file = files[i]
-    $app.appendChild(buildFileDom(file, currentFiles))
-  }
+  renderFileGroups(files, $app)
+  changeCheckOpsStatus()
 
   const $section = $('section')
   if ($section) $section.scrollTop = scrollPositions.get(foldKey) || 0
@@ -99,6 +97,106 @@ export const refreshDirs = (dirs) => {
   })
 }
 
+const fileGroup = (file) => {
+  if (!file.fileFlag) return 'folders'
+  const name = String(file.name || '').trim()
+  const dotIndex = name.lastIndexOf('.')
+  const extension = dotIndex > 0 && dotIndex < name.length - 1 ? name.slice(dotIndex + 1).toLowerCase() : ''
+  if (['mp4', 'mkv', 'avi', 'ts', 'mov', 'm4v', 'webm', 'wmv', 'flv', 'mpg', 'mpeg', 'm2ts'].includes(extension)) return 'videos'
+  if (['srt', 'ass', 'ssa', 'vtt', 'sub', 'idx', 'smi'].includes(extension)) return 'subtitles'
+  if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'heic', 'tif', 'tiff'].includes(extension)) return 'images'
+  return extension ? `extension:${extension}` : 'no-extension'
+}
+
+const groupLabels = {
+  folders: '文件夹',
+  videos: '视频',
+  subtitles: '字幕',
+  images: '图片',
+}
+
+const renderFileGroups = (files, $app) => {
+  const fixedGroups = ['folders', 'subtitles', 'images', 'videos']
+  const groups = new Map(fixedGroups.map(key => [key, []]))
+  files.forEach(file => {
+    const key = fileGroup(file)
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(file)
+  })
+  const extensionGroups = Array.from(groups.keys())
+    .filter(key => key.startsWith('extension:'))
+    .sort((a, b) => a.localeCompare(b, 'en'))
+  const orderedGroups = [
+    'folders',
+    'subtitles',
+    'images',
+    ...extensionGroups,
+    'videos',
+    ...(groups.has('no-extension') ? ['no-extension'] : [])
+  ]
+  orderedGroups.forEach((key, groupIndex) => {
+    const items = groups.get(key)
+    if (!items.length) return
+    const $group = document.createElement('div')
+    $group.className = 'file-group'
+    $group.dataset.groupKey = key
+    const $heading = document.createElement('div')
+    $heading.className = 'file-group-heading'
+    const $check = document.createElement('input')
+    $check.type = 'checkbox'
+    $check.className = 'file-group-check'
+    $check.setAttribute('aria-label', `全选${groupLabels[key]}`)
+    $check.addEventListener('change', () => {
+      $group.querySelectorAll('.file-item').forEach(item => item.classList.toggle('selected', $check.checked))
+      changeCheckOpsStatus()
+    })
+    const $toggle = document.createElement('button')
+    $toggle.type = 'button'
+    $toggle.className = 'file-group-toggle'
+    const expandedByDefault = key === 'folders' && groupIndex === 0
+    $toggle.setAttribute('aria-expanded', String(expandedByDefault))
+    $toggle.setAttribute('aria-controls', `file-group-content-${groupIndex}`)
+    const $label = document.createElement('span')
+    const label = groupLabels[key] || (key === 'no-extension' ? '无扩展名' : `.${key.slice('extension:'.length)}`)
+    $label.textContent = `${label} · ${items.length}`
+    $toggle.appendChild($label)
+    const $items = document.createElement('div')
+    $items.className = 'file-group-items'
+    $items.id = `file-group-content-${groupIndex}`
+    $items.hidden = !expandedByDefault
+    $group.classList.toggle('collapsed', !expandedByDefault)
+    $toggle.addEventListener('click', () => {
+      const expanded = $toggle.getAttribute('aria-expanded') === 'true'
+      $toggle.setAttribute('aria-expanded', String(!expanded))
+      $items.hidden = expanded
+      $group.classList.toggle('collapsed', expanded)
+    })
+    items.forEach(file => $items.appendChild(buildFileDom(file, currentFiles)))
+    $heading.append($check, $toggle)
+    $group.append($heading, $items)
+    $app.appendChild($group)
+  })
+}
+
+export const updateGroupCheckStatus = () => {
+  $$('#app .file-group').forEach(group => {
+    const items = Array.from(group.querySelectorAll('.file-item'))
+    const selectedCount = items.filter(item => item.classList.contains('selected')).length
+    const checkbox = $('.file-group-check', group)
+    checkbox.checked = selectedCount > 0 && selectedCount === items.length
+    checkbox.indeterminate = selectedCount > 0 && selectedCount < items.length
+  })
+}
+
+export const rerenderCurrentFileGroups = () => {
+  const selectedIds = new Set(Array.from($$('#app .file-item.selected'), item => Number(item.dataset.fileId)))
+  const $app = $('#app')
+  $app.replaceChildren()
+  renderFileGroups(currentFiles, $app)
+  $$('#app .file-item').forEach(item => item.classList.toggle('selected', selectedIds.has(Number(item.dataset.fileId))))
+  changeCheckOpsStatus()
+}
+
 export const getSelectedFiles = () => {
   const $selectedItems = $$('#app div.file-item.selected')
   const fileIds = Array.from($selectedItems).map(item => +item.dataset.fileId)
@@ -120,6 +218,7 @@ export const changeCheckOpsStatus = () => {
         $('#ops > span.check').classList.remove('check-checked')
         $('#ops > span.check').classList.add('check-part')
     }
+    updateGroupCheckStatus()
 }
 
 export const getCurrentFoldId = () => {

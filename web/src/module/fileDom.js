@@ -1,5 +1,5 @@
 import { $, $$ } from '#utils/dom.js'
-import { getFiles, refreshDirs, changeCheckOpsStatus, rememberCurrentScroll } from '#modules/file.js'
+import { getFiles, refreshDirs, changeCheckOpsStatus, rememberCurrentScroll, rerenderCurrentFileGroups } from '#modules/file.js'
 import { request, baseUrl } from '#utils/request.js'
 
 export const buildFileDom = (file) => {
@@ -31,12 +31,7 @@ export const buildFileDom = (file) => {
       method: "POST",
       body: body
     })
-    // 直接交换dom
-    const $app = $('#app')
-    const $dragItem = $(`div.file-item[data-file-id="${dragFileId}"]`, $app)
-    const $targetItem = $(`div.file-item[data-file-id="${fileId}"]`, $app)
-    $dragItem.remove()
-    $app.insertBefore($dragItem, $targetItem)
+    rerenderCurrentFileGroups()
   })
   $file.addEventListener('dragover', (e) => {
     e.preventDefault()
@@ -58,7 +53,7 @@ export const buildFileDom = (file) => {
     if(e.shiftKey) {
       if($file.classList.contains('selected')) {
         // 说明本次选中
-        const $files = document.querySelector('#app').children
+        const $files = document.querySelectorAll('#app .file-item')
         let first = -1, last = -1;
         for(let i=0;i<$files.length;i++) {
           let $ff = $files[i];

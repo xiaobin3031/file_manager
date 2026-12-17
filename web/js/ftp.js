@@ -7,7 +7,7 @@ import { appendAddModal } from '#modules/addModal.js'
 import { appendModifyModal } from '#modules/modifyModal.js'
 import { appendMoveModal } from '#modules/moveModal.js'
 import { appendMultiCheckModal } from '#modules/multiCheckModal.js'
-import { refreshDirs, loadDirs, getFiles, getSelectedFiles, changeCheckOpsStatus, rememberCurrentScroll } from '#modules/file.js'
+import { refreshDirs, loadDirs, getFiles, setFils, rerenderCurrentFileGroups, getSelectedFiles, changeCheckOpsStatus, rememberCurrentScroll } from '#modules/file.js'
 
 document.addEventListener('DOMContentLoaded', () => {
   loadDirs()
@@ -37,20 +37,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const classList = e.currentTarget.classList
     if(classList.contains('check-checked')) {
         $$('#app div.file-item.selected').forEach(item => item.classList.remove('selected'))
-        classList.remove('check-checked')
-    }else if(classList.contains('check-part')) {
-        $$('#app div.file-item:not(.selected)').forEach(item => item.classList.add('selected'))
-        classList.remove('check-part')
-        classList.add('check-checked')
     }else{
         $$('#app div.file-item').forEach(item => item.classList.add('selected'))
-        classList.add('check-checked')
     }
+    changeCheckOpsStatus()
   })
   $('#ops > span.delete').addEventListener('click', async (e) => {
     e.stopPropagation()
     // 删除选中的文件或者目录
-    const { selectedFiles, $selectedItems } = getSelectedFiles()
+    const { selectedFiles } = getSelectedFiles()
     if(selectedFiles.length === 0) {
       alert('请选择要删除的文件或目录')
       return
@@ -63,8 +58,9 @@ document.addEventListener('DOMContentLoaded', () => {
             files: selectedFiles
         }
       })
-      const $parent = $selectedItems[0].parentNode
-      $selectedItems.forEach(item => $parent.removeChild(item))
+      const removedIds = new Set(selectedFiles.map(file => file.id))
+      setFils(getFiles().filter(file => !removedIds.has(file.id)))
+      rerenderCurrentFileGroups()
       changeCheckOpsStatus()
     }
   })

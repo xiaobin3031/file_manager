@@ -3,6 +3,72 @@
   --footer-height: 30px;
 }
 
+#app .file-group {
+  margin: 0 0 26px;
+}
+
+#app .file-group-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, .72);
+  border-radius: 12px;
+  background: rgba(234, 242, 253, .46);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8);
+  color: #354a65;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+#app .file-group-check {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #5189c7;
+  cursor: pointer;
+}
+
+#app .file-group-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+#app .file-group-toggle::before {
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  content: '';
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform .16s ease;
+}
+
+#app .file-group-toggle[aria-expanded="false"]::before {
+  transform: rotate(-45deg);
+}
+
+#app .file-group-items[hidden] {
+  display: none;
+}
+
+#app .file-group-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px 40px;
+}
+
 section {
   padding: 0 30px;
   height: calc(100% - var(--header-height) - var(--footer-height) - 10px);
@@ -946,4 +1012,8 @@ footer {
   .modal-overlay .modal {
     background: rgba(244, 249, 255, .92);
   }
+}
+
+#app {
+  display: block;
 }

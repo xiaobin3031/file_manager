@@ -135,6 +135,7 @@ async function startMedia(audioStreamIndex = null, subtitleStreamIndex = null, r
     pendingSessionId = created.sessionId
     if (taskId !== currentTask) {
       api(`/media-player/sessions/${encodeURIComponent(created.sessionId)}`, { method: 'DELETE' }).catch(() => {})
+      if (pendingSessionId === created.sessionId) pendingSessionId = null
       return
     }
     $('#video-title').textContent = params.get('name') || `视频 ${fileId}`
@@ -370,8 +371,9 @@ async function savePlaybackProgress(sessionId = activeSessionId, completed = fal
 }
 
 window.setInterval(() => {
-  if (!video.paused && activeSessionId) {
-    savePlaybackProgress().catch(error => console.warn('Unable to save playback history', error))
+  const heartbeatSessionId = pendingSessionId || activeSessionId
+  if (heartbeatSessionId) {
+    savePlaybackProgress(heartbeatSessionId).catch(error => console.warn('Unable to save playback history', error))
   }
 }, 10000)
 

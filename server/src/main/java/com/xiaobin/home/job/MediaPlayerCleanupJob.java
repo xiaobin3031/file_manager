@@ -20,4 +20,9 @@ public class MediaPlayerCleanupJob {
         playbackService.cleanupExpiredVariants();
         log.info("过期媒体转码缓存清理完成");
     }
+
+    @Scheduled(fixedDelay = 1000)
+    public void stopInactivePlaybackSessions() {
+        playbackService.stopInactivePlaybackSessions();
+    }
 }
