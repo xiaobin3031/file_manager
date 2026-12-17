@@ -279,6 +279,14 @@ function effectiveDuration() {
   return mediaDuration || (Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0)
 }
 
+function seekTo(position) {
+  const duration = effectiveDuration()
+  const target = Math.max(0, Math.min(Number.isFinite(duration) && duration > 0 ? duration - 0.25 : Infinity, position))
+  // HLS.js listens to the media element's seeking event and restarts fragment
+  // loading at currentTime. Calling stopLoad/startLoad here races that logic.
+  video.currentTime = target
+}
+
 function updateSeekAppearance(position = video.currentTime) {
   const duration = effectiveDuration()
   if (!Number.isFinite(duration) || duration <= 0) return
@@ -341,11 +349,11 @@ seekBar.addEventListener('input', () => {
 })
 seekBar.addEventListener('change', () => {
   const duration = effectiveDuration()
-  if (Number.isFinite(duration)) video.currentTime = Number(seekBar.value) / 1000 * duration
+  if (Number.isFinite(duration)) seekTo(Number(seekBar.value) / 1000 * duration)
   seeking = false
 })
-$('#backward-button').addEventListener('click', () => { video.currentTime = Math.max(0, video.currentTime - 10) })
-$('#forward-button').addEventListener('click', () => { video.currentTime = Math.min(effectiveDuration() || Infinity, video.currentTime + 10) })
+$('#backward-button').addEventListener('click', () => { seekTo(video.currentTime - 10) })
+$('#forward-button').addEventListener('click', () => { seekTo(video.currentTime + 10) })
 $('#volume-slider').addEventListener('input', event => { video.volume = Number(event.target.value); video.muted = video.volume === 0 })
 $('#speed-select').addEventListener('change', event => { video.playbackRate = Number(event.target.value) })
 $('#fullscreen-button').addEventListener('click', () => {
@@ -399,8 +407,8 @@ subtitleSelect.addEventListener('change', () => {
 document.addEventListener('keydown', event => {
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return
   if (event.code === 'Space') { event.preventDefault(); togglePlay() }
-  else if (event.code === 'ArrowLeft') video.currentTime = Math.max(0, video.currentTime - 10)
-  else if (event.code === 'ArrowRight') video.currentTime = Math.min(effectiveDuration() || Infinity, video.currentTime + 10)
+  else if (event.code === 'ArrowLeft') seekTo(video.currentTime - 10)
+  else if (event.code === 'ArrowRight') seekTo(video.currentTime + 10)
 })
 
 window.addEventListener('pagehide', () => {

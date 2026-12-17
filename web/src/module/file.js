@@ -133,10 +133,9 @@ const renderFileGroups = (files, $app) => {
     ...extensionGroups,
     'videos',
     ...(groups.has('no-extension') ? ['no-extension'] : [])
-  ]
+  ].filter(key => groups.get(key)?.length)
   orderedGroups.forEach((key, groupIndex) => {
     const items = groups.get(key)
-    if (!items.length) return
     const $group = document.createElement('div')
     $group.className = 'file-group'
     $group.dataset.groupKey = key
@@ -153,7 +152,7 @@ const renderFileGroups = (files, $app) => {
     const $toggle = document.createElement('button')
     $toggle.type = 'button'
     $toggle.className = 'file-group-toggle'
-    const expandedByDefault = key === 'folders' && groupIndex === 0
+    const expandedByDefault = orderedGroups.length === 1 || (key === 'folders' && groupIndex === 0)
     $toggle.setAttribute('aria-expanded', String(expandedByDefault))
     $toggle.setAttribute('aria-controls', `file-group-content-${groupIndex}`)
     const $label = document.createElement('span')

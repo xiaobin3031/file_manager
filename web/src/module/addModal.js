@@ -1,10 +1,9 @@
 import { $, $$ } from '#utils/dom.js'
 import { is_enter } from '#utils/key_event.js'
 import { request, baseUrl } from '#utils/request.js'
-import { buildFileDom } from '#modules/fileDom.js'
 import { showModal, hideModal } from '#components/modal.js'
 import { sleep } from '#utils/time.js'
-import { loadDirs, getFiles, getCurrentFoldId } from '#modules/file.js'
+import { loadDirs, getFiles, getCurrentFoldId, rerenderCurrentFileGroups } from '#modules/file.js'
 import { UploadEvent, eventBar } from '#modules/eventBar.js'
 
 let $modal = null
@@ -74,9 +73,8 @@ const buildAddModalBody = () => {
       })
       if(!!foldId) {
         const fold = {id: foldId, fileFlag: false, name: val}
-        const $dom = buildFileDom(fold)
-        $('#app').prepend($dom)
         getFiles().unshift(fold)
+        rerenderCurrentFileGroups()
         e.target.value = ''
         hideModal($modal)
       }
@@ -144,7 +142,7 @@ const buildAddModalBody = () => {
       })
       getFiles().push(file)
       e.target.value = ''
-      $('#app').appendChild(buildFileDom(file))
+      rerenderCurrentFileGroups()
     }
   })
 
@@ -161,10 +159,12 @@ const buildAddModalBody = () => {
     const formData = new FormData()
     formData.append('file', file)
     formData.append('name', file.name)
-    await request('/ftp/addDownloadTorrent', {
+    const addedFile = await request('/ftp/addDownloadTorrent', {
       method: "POST",
       body: formData
     })
+    getFiles().push(addedFile)
+    rerenderCurrentFileGroups()
     $input.value = ''
   })
 

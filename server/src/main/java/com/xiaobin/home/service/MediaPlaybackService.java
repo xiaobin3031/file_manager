@@ -25,9 +25,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.File;
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.io.RandomAccessFile;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -49,7 +47,7 @@ import java.util.concurrent.TimeUnit;
 @Service
 @Slf4j
 public class MediaPlaybackService {
-    private static final String PROFILE_KEY = "h264-aac-lc-stereo-v6-heartbeat-stream";
+    private static final String PROFILE_KEY = "h264-aac-lc-stereo-v8-discontinuous-segments";
     private static final int STATUS_QUEUED = 0;
     private static final int STATUS_RUNNING = 1;
     private static final int STATUS_READY = 2;
@@ -66,7 +64,6 @@ public class MediaPlaybackService {
     private final ExecutorService transcodeExecutor = Executors.newFixedThreadPool(2);
     private final ExecutorService subtitleExecutor = Executors.newFixedThreadPool(1);
     private final Map<String, PlaybackSession> sessions = new ConcurrentHashMap<>();
-    private final Map<String, CompletableFuture<Void>> transcodeJobs = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<Path>> segmentJobs = new ConcurrentHashMap<>();
     private final Map<String, Process> ffmpegProcesses = new ConcurrentHashMap<>();
     private final java.util.Set<String> cancelledVariants = ConcurrentHashMap.newKeySet();
@@ -237,25 +234,41 @@ public class MediaPlaybackService {
         Path directory = cacheDirectory(session.fileId(), session.variantKey());
         Path path = directory.resolve(filename).normalize();
         if (!path.startsWith(directory)) throw new IllegalArgumentException("无效的媒体分段路径");
-        if (!"index.m3u8".equals(filename)
-                && !filename.matches("segment_\\d{5,}\\.ts")) {
-            throw new IllegalArgumentException("无效的媒体分段路径");
-        }
-        if (!java.nio.file.Files.isRegularFile(path) && (variant.getStatus() == STATUS_RUNNING || variant.getStatus() == STATUS_QUEUED)) {
-            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1500);
-            while (System.nanoTime() < deadline && !java.nio.file.Files.isRegularFile(path)) {
+        if ("index.m3u8".equals(filename)) {
+            if (!java.nio.file.Files.isRegularFile(path)) return null;
+        } else {
+            java.util.regex.Matcher match = java.util.regex.Pattern.compile("segment_(\\d{5,})\\.ts").matcher(filename);
+            if (!match.matches()) throw new IllegalArgumentException("无效的媒体分段路径");
+            long segmentIndex = Long.parseLong(match.group(1));
+            int segmentCount = segmentCount(session.durationMs());
+            if (segmentIndex >= segmentCount) throw new IllegalArgumentException("媒体分段不存在");
+            Files file = filesDao.findById(session.fileId()).orElseThrow(() -> new IllegalArgumentException("视频文件不存在"));
+            FileMediaInfo info = mediaInfoDao.findById(session.fileId()).orElseThrow(() -> new IllegalArgumentException("媒体信息不存在"));
+            int burnInSubtitleIndex = selectedBurnInSubtitle(session.fileId(), session.selectedSubtitleStreamIndex());
+            CompletableFuture<Path> conversion = null;
+            if (!isCompleteTsFileQuietly(path)) {
+                conversion = queueSegment(session.variantKey(), file, info, session.selectedAudioStreamIndex(),
+                        burnInSubtitleIndex, directory, segmentIndex);
+            }
+            if (segmentIndex + 1 < segmentCount && !isCompleteTsFileQuietly(directory.resolve(
+                    String.format("segment_%05d.ts", segmentIndex + 1)))) {
+                queueSegment(session.variantKey(), file, info, session.selectedAudioStreamIndex(),
+                        burnInSubtitleIndex, directory, segmentIndex + 1);
+            }
+            if (conversion != null) {
                 try {
-                    Thread.sleep(50);
+                    path = conversion.get(20, TimeUnit.SECONDS);
+                } catch (java.util.concurrent.TimeoutException e) {
+                    return null;
+                } catch (java.util.concurrent.ExecutionException e) {
+                    if (variantDao.findById(session.variantKey()).map(v -> v.getStatus() != STATUS_FAILED).orElse(false)) return null;
+                    throw new IllegalStateException("媒体分段转换失败", e.getCause());
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    break;
+                    return null;
                 }
             }
-        }
-        if (!java.nio.file.Files.isRegularFile(path)) {
-            log.warn("HLS file missing, sessionId={}, variantKey={}, filename={}, status={}, path={}",
-                    sessionId, session.variantKey(), filename, variant.getStatus(), path);
-            return null;
+            if (!isCompleteTsFileQuietly(path)) return null;
         }
         LocalDateTime now = LocalDateTime.now();
         if (variant.getLastAccessedAt() == null || variant.getLastAccessedAt().isBefore(now.minusMinutes(1))) {
@@ -363,9 +376,11 @@ public class MediaPlaybackService {
                 && sessionHeartbeats.getOrDefault(entry.getKey(), LocalDateTime.MIN).isAfter(cutoff));
         if (stillInUse) return;
         cancelledVariants.add(variantKey);
-        Process process = ffmpegProcesses.get(variantKey);
-        if (process != null && process.isAlive()) destroyProcess(process);
-        else if (!transcodeJobs.containsKey(variantKey)) cancelledVariants.remove(variantKey);
+        String processPrefix = variantKey + ":";
+        ffmpegProcesses.forEach((jobKey, process) -> {
+            if (jobKey.startsWith(processPrefix) && process.isAlive()) destroyProcess(process);
+        });
+        if (!hasActiveSegmentJobs(variantKey)) cancelledVariants.remove(variantKey);
     }
 
     private void destroyProcess(Process process) {
@@ -556,25 +571,20 @@ public class MediaPlaybackService {
     }
 
     private void startTranscode(String key, Files file, FileMediaInfo info, int audioIndex, int burnInSubtitleIndex, Path outputDir) {
-        synchronized (transcodeJobs) {
-            if (transcodeJobs.containsKey(key)) return;
+        synchronized (segmentJobs) {
             cancelledVariants.remove(key);
             try {
                 java.nio.file.Files.createDirectories(outputDir);
-                try (var files = java.nio.file.Files.list(outputDir)) {
-                    for (Path path : files.toList()) {
-                        String name = path.getFileName().toString();
-                        if (name.equals("index.m3u8") || name.matches("segment_\\d+\\.ts")) {
-                            java.nio.file.Files.deleteIfExists(path);
-                        }
-                    }
-                }
+                Path playlist = outputDir.resolve("index.m3u8");
+                if (!java.nio.file.Files.isRegularFile(playlist)) writeOnDemandPlaylist(outputDir, info.getDurationMs());
                 FileMediaVariant variant = variantDao.findById(key).orElse(null);
                 if (variant == null) return;
-                variant.setStatus(STATUS_QUEUED);
-                variant.setProgressPercent(BigDecimal.ZERO);
+                variant.setStatus(STATUS_RUNNING);
+                variant.setManifestPath("index.m3u8");
+                if (variant.getStartedAt() == null) variant.setStartedAt(LocalDateTime.now());
                 variant.setErrorMessage(null);
                 variantDao.save(variant);
+                updateHlsCacheInfo(file.getId(), outputDir, false);
             } catch (Exception e) {
                 log.error("Unable to prepare media cache, variant={}", key, e);
                 variantDao.findById(key).ifPresent(variant -> {
@@ -585,122 +595,9 @@ public class MediaPlaybackService {
                 });
                 return;
             }
-            CompletableFuture<Void> job = CompletableFuture.runAsync(
-                    () -> transcodeContinuous(key, file, info, audioIndex, burnInSubtitleIndex, outputDir), transcodeExecutor);
-            transcodeJobs.put(key, job);
-            job.whenComplete((unused, error) -> {
-                transcodeJobs.remove(key, job);
-                boolean shouldResume = cancelledVariants.remove(key) && hasLiveSessionForVariant(key);
-                if (shouldResume) startTranscode(key, file, info, audioIndex, burnInSubtitleIndex, outputDir);
-            });
-        }
-    }
-
-    private boolean hasLiveSessionForVariant(String key) {
-        LocalDateTime cutoff = LocalDateTime.now().minusSeconds(SESSION_HEARTBEAT_TIMEOUT_SECONDS);
-        return sessions.entrySet().stream().anyMatch(entry -> entry.getValue().variantKey().equals(key)
-                && sessionHeartbeats.getOrDefault(entry.getKey(), LocalDateTime.MIN).isAfter(cutoff));
-    }
-
-    private void transcodeContinuous(String key, Files file, FileMediaInfo info, int audioIndex,
-                                     int burnInSubtitleIndex, Path outputDir) {
-        FileMediaVariant variant = variantDao.findById(key).orElse(null);
-        if (variant == null) return;
-        try {
-            variant.setStatus(STATUS_RUNNING);
-            variant.setProgressPercent(BigDecimal.ZERO);
-            variant.setStartedAt(LocalDateTime.now());
-            variant.setErrorMessage(null);
-            variantDao.save(variant);
-            updateHlsCacheInfo(file.getId(), outputDir, false);
-
-            List<String> command = new ArrayList<>(List.of(ffmpegPath, "-hide_banner", "-y", "-re", "-i", file.getStoragePath()));
-            if (burnInSubtitleIndex >= 0) {
-                String filter = "[0:" + burnInSubtitleIndex + "]graphicsub2video[subs];[0:" + info.getVideoStreamIndex()
-                        + "][subs]overlay=eof_action=pass[vout]";
-                command.addAll(List.of("-filter_complex", filter, "-map", "[vout]"));
-            } else {
-                command.addAll(List.of("-map", "0:" + info.getVideoStreamIndex()));
-            }
-            if (audioIndex >= 0) command.addAll(List.of("-map", "0:" + audioIndex));
-            boolean copyVideo = burnInSubtitleIndex < 0 && "h264".equalsIgnoreCase(info.getVideoCodecName())
-                    && "yuv420p".equalsIgnoreCase(info.getPixelFormat());
-            FileMediaStream selectedAudio = audioIndex < 0 ? null
-                    : mediaStreamDao.findById(new com.xiaobin.home.entity.FileMediaStreamId(file.getId(), audioIndex)).orElse(null);
-            boolean copyAudio = selectedAudio != null && "aac".equalsIgnoreCase(selectedAudio.getCodecName())
-                    && "lc".equalsIgnoreCase(selectedAudio.getProfile()) && selectedAudio.getChannels() != null
-                    && selectedAudio.getChannels() <= 2 && selectedAudio.getSampleRate() != null && selectedAudio.getSampleRate() >= 44100;
-            command.addAll(copyVideo ? List.of("-c:v", "copy") : List.of("-c:v", "libx264", "-preset", "ultrafast", "-tune",
-                    "zerolatency", "-crf", "24", "-pix_fmt", "yuv420p", "-force_key_frames", "expr:gte(t,n_forced*3)"));
-            if (audioIndex >= 0) {
-                command.addAll(copyAudio ? List.of("-c:a", "copy") : List.of("-c:a", "aac", "-profile:a", "aac_low", "-ar", "48000",
-                        "-ac", "2", "-b:a", "160k"));
-            }
-            command.addAll(List.of("-hls_time", "3", "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "temp_file",
-                    "-hls_segment_filename", outputDir.resolve("segment_%05d.ts").toString(), "-progress", "pipe:1", "-nostats",
-                    "-loglevel", "error", "-f", "hls", outputDir.resolve("index.m3u8").toString()));
-            runFfmpegWithProgress(command, info.getDurationMs(), variant);
-            if (cancelledVariants.contains(key)) throw new IOException("播放会话已超时");
-            if (!isCompleteHlsCache(outputDir)) throw new IOException("HLS 输出不完整");
-
-            long cacheBytes;
-            try (var paths = java.nio.file.Files.walk(outputDir)) {
-                cacheBytes = paths.filter(java.nio.file.Files::isRegularFile).mapToLong(path -> {
-                    try { return java.nio.file.Files.size(path); } catch (IOException ignored) { return 0L; }
-                }).sum();
-            }
-            variant.setStatus(STATUS_READY);
-            variant.setProgressPercent(BigDecimal.valueOf(100));
-            variant.setManifestPath("index.m3u8");
-            variant.setCacheBytes(cacheBytes);
-            variant.setCompletedAt(LocalDateTime.now());
-            variantDao.save(variant);
-            updateHlsCacheInfo(file.getId(), outputDir, true);
-        } catch (Exception e) {
-            if (cancelledVariants.contains(key)) {
-                variant.setStatus(STATUS_QUEUED);
-                variant.setErrorMessage(null);
-                variantDao.save(variant);
-                updateHlsCacheInfo(file.getId(), outputDir, false);
-                log.info("Stopped continuous HLS generation, fileId={}, variant={}", file.getId(), key);
-                return;
-            }
-            log.error("ffmpeg transcode failed for fileId={}, variant={}", file.getId(), key, e);
-            variant.setStatus(STATUS_FAILED);
-            variant.setErrorMessage(e.getMessage());
-            variant.setCompletedAt(LocalDateTime.now());
-            variantDao.save(variant);
-            updateHlsCacheInfo(file.getId(), outputDir, false);
-        }
-    }
-
-    private void runFfmpegWithProgress(List<String> command, Long durationMs, FileMediaVariant variant) throws IOException, InterruptedException {
-        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-        String key = variant.getVariantKey();
-        ffmpegProcesses.put(key, process);
-        if (cancelledVariants.contains(key)) process.destroy();
-        BigDecimal lastSavedProgress = BigDecimal.valueOf(-1);
-        try {
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    if (line.startsWith("out_time_ms=") && durationMs != null && durationMs > 0) {
-                        long micros = longValue(line.substring("out_time_ms=".length()), 0L);
-                        BigDecimal progress = BigDecimal.valueOf(micros)
-                                .divide(BigDecimal.valueOf(durationMs * 10L), 4, java.math.RoundingMode.HALF_UP)
-                                .min(BigDecimal.valueOf(99));
-                        if (progress.subtract(lastSavedProgress).abs().compareTo(BigDecimal.ONE) >= 0) {
-                            variant.setProgressPercent(progress);
-                            variantDao.save(variant);
-                            lastSavedProgress = progress;
-                        }
-                    }
-                }
-            }
-            int exit = process.waitFor();
-            if (exit != 0) throw new IOException("ffmpeg exited with " + exit);
-        } finally {
-            ffmpegProcesses.remove(key, process);
+            int segmentCount = segmentCount(info.getDurationMs());
+            queueSegment(key, file, info, audioIndex, burnInSubtitleIndex, outputDir, 0);
+            if (segmentCount > 1) queueSegment(key, file, info, audioIndex, burnInSubtitleIndex, outputDir, 1);
         }
     }
 
@@ -750,7 +647,10 @@ public class MediaPlaybackService {
                 throw new CompletionException(e);
             }
         }, transcodeExecutor));
-        conversion.whenComplete((result, error) -> segmentJobs.remove(jobKey, conversion));
+        conversion.whenComplete((result, error) -> {
+            segmentJobs.remove(jobKey, conversion);
+            if (!hasActiveSegmentJobs(key) && !hasLivePlaybackSession(key)) cancelledVariants.remove(key);
+        });
         return conversion;
     }
 
@@ -788,9 +688,13 @@ public class MediaPlaybackService {
         int count = segmentCount(durationMs);
         int targetDuration = Math.max(3, (int) Math.ceil(durationMs / 1000.0 / count));
         List<String> lines = new ArrayList<>(List.of("#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-PLAYLIST-TYPE:VOD",
+                "#EXT-X-INDEPENDENT-SEGMENTS",
                 "#EXT-X-TARGETDURATION:" + targetDuration, "#EXT-X-MEDIA-SEQUENCE:0"));
         double remaining = durationMs / 1000.0;
         for (int i = 0; i < count; i++) {
+            // Every TS file is encoded by a separate FFmpeg process, so its
+            // MPEG-TS timestamps restart. Mark that timeline reset for HLS.
+            if (i > 0) lines.add("#EXT-X-DISCONTINUITY");
             double duration = Math.min(3.0, remaining);
             lines.add("#EXTINF:" + BigDecimal.valueOf(duration).stripTrailingZeros().toPlainString() + ",");
             lines.add(String.format("segment_%05d.ts", i));
@@ -814,7 +718,13 @@ public class MediaPlaybackService {
 
     private boolean hasActiveSegmentJobs(String key) {
         String prefix = key + ":";
-        return transcodeJobs.containsKey(key) || segmentJobs.keySet().stream().anyMatch(jobKey -> jobKey.startsWith(prefix));
+        return segmentJobs.keySet().stream().anyMatch(jobKey -> jobKey.startsWith(prefix));
+    }
+
+    private boolean hasLivePlaybackSession(String key) {
+        LocalDateTime cutoff = LocalDateTime.now().minusSeconds(SESSION_HEARTBEAT_TIMEOUT_SECONDS);
+        return sessions.entrySet().stream().anyMatch(entry -> entry.getValue().variantKey().equals(key)
+                && sessionHeartbeats.getOrDefault(entry.getKey(), LocalDateTime.MIN).isAfter(cutoff));
     }
 
     private synchronized void updateVariantSegmentProgress(String key, Long fileId, Path outputDir, Long durationMs) {
@@ -823,7 +733,7 @@ public class MediaPlaybackService {
         int total = segmentCount(durationMs);
         long completed;
         try (var files = java.nio.file.Files.list(outputDir)) {
-            completed = files.filter(path -> path.getFileName().toString().matches("segment_\\d{5}\\.ts"))
+            completed = files.filter(path -> path.getFileName().toString().matches("segment_\\d{5,}\\.ts"))
                     .filter(this::isCompleteTsFileQuietly).count();
         } catch (IOException e) {
             completed = 0;
