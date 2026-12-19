@@ -47,7 +47,7 @@ import java.util.concurrent.TimeUnit;
 @Service
 @Slf4j
 public class MediaPlaybackService {
-    private static final String PROFILE_KEY = "h264-aac-lc-stereo-v8-discontinuous-segments";
+    private static final String PROFILE_KEY = "h264-aac-lc-stereo-v9-continuous-timestamps";
     private static final int STATUS_QUEUED = 0;
     private static final int STATUS_RUNNING = 1;
     private static final int STATUS_READY = 2;
@@ -679,8 +679,12 @@ public class MediaPlaybackService {
             command.addAll(copyAudio ? List.of("-c:a", "copy") : List.of("-c:a", "aac", "-profile:a", "aac_low", "-ar", "48000",
                     "-ac", "2", "-b:a", "160k"));
         }
-        command.addAll(List.of("-avoid_negative_ts", "make_zero", "-muxdelay", "0", "-muxpreload", "0", "-loglevel", "error",
-                "-f", "mpegts", segmentPath.toString()));
+        // Each FFmpeg invocation seeks to this segment and otherwise resets its
+        // output timestamps. Shift them onto the source timeline so HLS can
+        // append adjacent segments continuously without a discontinuity reset.
+        command.addAll(List.of("-output_ts_offset", BigDecimal.valueOf(startSeconds).stripTrailingZeros().toPlainString(),
+                "-avoid_negative_ts", "disabled", "-muxdelay", "0", "-muxpreload", "0", "-loglevel", "error",
+                "-f", "mpegts", "-mpegts_copyts", "1", segmentPath.toString()));
         return command;
     }
 
@@ -692,9 +696,6 @@ public class MediaPlaybackService {
                 "#EXT-X-TARGETDURATION:" + targetDuration, "#EXT-X-MEDIA-SEQUENCE:0"));
         double remaining = durationMs / 1000.0;
         for (int i = 0; i < count; i++) {
-            // Every TS file is encoded by a separate FFmpeg process, so its
-            // MPEG-TS timestamps restart. Mark that timeline reset for HLS.
-            if (i > 0) lines.add("#EXT-X-DISCONTINUITY");
             double duration = Math.min(3.0, remaining);
             lines.add("#EXTINF:" + BigDecimal.valueOf(duration).stripTrailingZeros().toPlainString() + ",");
             lines.add(String.format("segment_%05d.ts", i));

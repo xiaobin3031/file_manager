@@ -103,7 +103,7 @@ const dblClickFile = async (file) => {
         fileId: file.id,
         name: file.name
       })
-      window.open(`page/mediaPlayer.html?${params.toString()}`, "_blank")
+      window.open(`page/videoPlay.html?${params.toString()}`, "_blank")
     }else if(isImage(file)) {
       // todo 图片预览
       window.open(`page/imagePreview.html?fileId=${file.id}`, '_blank')

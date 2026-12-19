@@ -37,6 +37,13 @@ document.addEventListener('DOMContentLoaded', () => {
   $('.video-title span', $videoPlay).innerText = name
   $videoControl = $('#video-play .video-control')
   $videoList = $('.video-container .video-list', $videoPlay)
+  $('.switch-player', $videoPlay).addEventListener('click', () => {
+    const nextParams = new URLSearchParams({
+      fileId: curFileId,
+      name: name || ''
+    })
+    window.location.href = `mediaPlayer.html?${nextParams.toString()}`
+  })
   videoControl()
   videoProgress()
   initImageCrop()
