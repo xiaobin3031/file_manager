@@ -50,7 +50,8 @@ public class VideoMergeService {
             for (String sourcePath : sourcePaths) {
                 String absolutePath = Path.of(sourcePath).toAbsolutePath().normalize().toString();
                 concatEntries.add("file '" + escapeConcatPath(absolutePath) + "'");
-                concatEntries.add("duration " + probeDuration(absolutePath).toPlainString());
+                BigDecimal duration = probeDuration(absolutePath);
+                concatEntries.add("duration " + duration.toPlainString());
             }
             java.nio.file.Files.write(listFile, concatEntries, StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);

@@ -9,11 +9,13 @@ import com.xiaobin.home.dto.login.UserFtpCache;
 import com.xiaobin.home.entity.DictManager;
 import com.xiaobin.home.entity.Files;
 import com.xiaobin.home.entity.Folds;
+import com.xiaobin.home.entity.RecycleBin;
 import com.xiaobin.home.exception.BizException;
 import com.xiaobin.home.exception.SimpleBizException;
 import com.xiaobin.home.repository.DictManagerDao;
 import com.xiaobin.home.repository.FilesDao;
 import com.xiaobin.home.repository.FoldsDao;
+import com.xiaobin.home.repository.RecycleBinDao;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -57,6 +59,8 @@ public class FileService {
     @Autowired
     private FoldsDao foldsDao;
     @Autowired
+    private RecycleBinDao recycleBinDao;
+    @Autowired
     private FtpConfig ftpConfig;
     @Autowired
     private LoginService loginService;
@@ -84,9 +88,6 @@ public class FileService {
             throw new SimpleBizException("当前没有生效的磁盘，请先维护");
         }
         Thread.ofVirtual().start(() -> {
-
-            signDeleteInDeletedFold();
-
             // 设置fileType
             log.info("设置文件的fileType");
             PageQueryService<Files> pageQueryService = new PageQueryService<>();
@@ -391,12 +392,12 @@ public class FileService {
             int movedFileCount = 0, movedFoldCount = 0;
             for (FtpDirsDTO file : ftpFiles) {
                 Folds targetFolds = this.foldsDao.findByIdAndUserIdAndDeletedFalse(toFoldId, userId);
-                if (targetFolds == null) continue;
+                if (toFoldId != 0L && targetFolds == null) continue;
 
                 if (file.isFileFlag()) {
                     Files files = this.filesDao.loadFileInFold(curFoldId, file.getId(), userId);
                     if (files != null && !Objects.equals(files.getFoldId(), toFoldId)) {
-                        files.setFoldId(targetFolds.getId());
+                        files.setFoldId(toFoldId);
                         files.setUpdateAt(LocalDateTime.now());
                         files.setSampleStatus(0);
                         this.filesDao.save(files);
@@ -404,6 +405,7 @@ public class FileService {
                         CompletableFuture.runAsync(() -> saveSample(files));
                     }
                 } else {
+                    if (targetFolds == null) continue;
                     Folds folds = this.foldsDao.loadFoldInFold(curFoldId, file.getId(), userId);
                     if (folds != null && !Objects.equals(folds.getParentId(), toFoldId)) {
                         folds.setParentId(targetFolds.getId());
@@ -559,21 +561,22 @@ public class FileService {
         if (ftpFiles != null && !ftpFiles.isEmpty()) {
             boolean deleteFolds = false;
             int deletedFileCount = 0, deletedFoldCount = 0;
+            String batchId = UUID.randomUUID().toString();
+            LocalDateTime deletedAt = LocalDateTime.now();
             for (FtpDirsDTO file : ftpFiles) {
                 if (file.isFileFlag()) {
                     Files files = this.filesDao.loadFileInFold(curFoldId, file.getId(), userId);
                     if (files != null) {
+                        saveToRecycleBin(files, batchId, deletedAt);
                         files.setDeleted(true);
-                        files.setDeleteAt(LocalDateTime.now());
+                        files.setDeleteAt(deletedAt);
                         this.filesDao.save(files);
                         deletedFileCount++;
                     }
                 } else {
                     Folds fold = this.foldsDao.findFoldsByParentIdAndId(curFoldId, file.getId());
                     if (fold != null) {
-                        fold.setDeleted(true);
-                        fold.setDeleteAt(LocalDateTime.now());
-                        this.foldsDao.save(fold);
+                        deleteFoldTreeToRecycleBin(fold, userId, batchId, deletedAt);
                         deleteFolds = true;
                         deletedFoldCount++;
                     }
@@ -582,9 +585,262 @@ public class FileService {
             if (deletedFileCount > 0) this.foldsDao.updateFileCount(curFoldId, deletedFileCount, userId);
             if (deleteFolds) {
                 this.foldsDao.updateFoldCount(curFoldId, deletedFoldCount, userId);
-                CompletableFuture.runAsync(this::signDeleteInDeletedFold);
             }
         }
+    }
+
+    @Transactional
+    public void restoreFromRecycleBin(Long recycleBinId, Integer userId) {
+        RecycleBin item = recycleBinDao.findById(recycleBinId)
+                .filter(row -> Objects.equals(row.getUserId(), userId) && !Boolean.TRUE.equals(row.getDeleted()))
+                .orElseThrow(() -> new BizException("回收站记录不存在或已清除"));
+        restoreRecycleItem(item, userId);
+    }
+
+    private void restoreRecycleItem(RecycleBin item, Integer userId) {
+        if (item.getExpiresAt() != null && item.getExpiresAt().isBefore(LocalDateTime.now())) {
+            throw new BizException("回收站记录已过期，无法恢复");
+        }
+        if ("FILE".equals(item.getItemType())) {
+            Files file = filesDao.findById(item.getOriginalId())
+                    .filter(row -> Objects.equals(row.getUserId(), userId))
+                    .orElseThrow(() -> new BizException("原文件记录不存在"));
+            if (filesDao.loadFilesByNameInFold(item.getOriginalParentId(), item.getOriginalName(), userId) != null) {
+                throw new BizException("原目录中已存在同名文件");
+            }
+            Folds parent = foldsDao.findByIdAndUserIdAndDeletedFalse(item.getOriginalParentId(), userId);
+            if (item.getOriginalParentId() != 0L && parent == null) throw new BizException("原目录已删除，无法恢复文件");
+            file.setName(item.getOriginalName());
+            file.setFoldId(item.getOriginalParentId());
+            file.setStoragePath(item.getOriginalPath());
+            file.setSize(item.getOriginalSize());
+            file.setFileType(item.getOriginalFileType());
+            file.setSort(item.getOriginalSort());
+            file.setDeleted(false);
+            file.setDeleteAt(null);
+            file.setRemoved(false);
+            filesDao.save(file);
+            foldsDao.updateFileCount(item.getOriginalParentId(), 1, userId);
+            recycleBinDao.markDeleted(List.of(item.getId()));
+            item.setStatus("restored");
+            recycleBinDao.save(item);
+            return;
+        }
+        if (!"FOLDER".equals(item.getItemType())) throw new BizException("不支持恢复该类型");
+
+        Folds folder = foldsDao.findById(item.getOriginalId())
+                .filter(row -> Objects.equals(row.getUserId(), userId))
+                .orElseThrow(() -> new BizException("原文件夹记录不存在"));
+        if (foldsDao.loadFoldsByNameInFold(item.getOriginalName(), item.getOriginalParentId(), userId) != null) {
+            throw new BizException("原目录中已存在同名文件夹");
+        }
+        Folds parent = foldsDao.findByIdAndUserIdAndDeletedFalse(item.getOriginalParentId(), userId);
+        if (item.getOriginalParentId() != 0L && parent == null) throw new BizException("原上级目录已删除，无法恢复文件夹");
+        folder.setName(item.getOriginalName());
+        folder.setParentId(item.getOriginalParentId());
+        folder.setPath(item.getOriginalPath());
+        folder.setSort(item.getOriginalSort());
+        folder.setDeleted(false);
+        folder.setDeleteAt(null);
+        foldsDao.save(folder);
+        foldsDao.updateFoldCount(item.getOriginalParentId(), 1, userId);
+        recycleBinDao.markDeleted(List.of(item.getId()));
+        item.setStatus("restored");
+        recycleBinDao.save(item);
+
+        for (RecycleBin child : recycleBinDao.findByUserIdAndItemTypeAndOriginalParentIdAndDeletedFalseOrderByIdAsc(
+                userId, "FOLDER", folder.getId())) {
+            if (child.getExpiresAt() == null || !child.getExpiresAt().isBefore(LocalDateTime.now())) restoreRecycleItem(child, userId);
+        }
+        for (RecycleBin child : recycleBinDao.findByUserIdAndItemTypeAndOriginalParentIdAndDeletedFalseOrderByIdAsc(
+                userId, "FILE", folder.getId())) {
+            if (child.getExpiresAt() == null || !child.getExpiresAt().isBefore(LocalDateTime.now())) restoreRecycleItem(child, userId);
+        }
+    }
+
+    public void cleanupExpiredRecycleBin() {
+        List<RecycleBin> expired = recycleBinDao.findExpired(LocalDateTime.now());
+        for (RecycleBin item : expired) {
+            item.setDeleted(true);
+            item.setStatus("recycling");
+            recycleBinDao.save(item);
+        }
+
+        List<RecycleBin> recycling = recycleBinDao.findByDeletedTrueAndStatusOrderByIdAsc("recycling");
+        recycling.stream().filter(item -> "FOLDER".equals(item.getItemType()))
+                .sorted(Comparator.comparingInt(this::recycleFolderDepth))
+                .forEach(item -> processRecycleFolder(item.getId()));
+        recycling.stream().filter(item -> "FILE".equals(item.getItemType()))
+                .forEach(item -> processRecycleFile(item.getId()));
+    }
+
+    public void requestPermanentDeleteFromRecycleBin(Long recycleBinId, Integer userId) {
+        RecycleBin item = recycleBinDao.findById(recycleBinId)
+                .filter(row -> Objects.equals(row.getUserId(), userId) && !Boolean.TRUE.equals(row.getDeleted()))
+                .orElseThrow(() -> new BizException("回收站记录不存在或已清除"));
+        item.setDeleted(true);
+        item.setStatus("recycling");
+        recycleBinDao.save(item);
+    }
+
+    private void processRecycleFile(Long recycleBinId) {
+        try {
+            RecycleBin item = loadRecyclingItem(recycleBinId, "FILE");
+            if (item == null) return;
+            Files file = filesDao.findById(item.getOriginalId()).orElse(null);
+            if (file == null) {
+                markRecycleItemsRecycled(List.of(item));
+                return;
+            }
+            if (!Objects.equals(file.getUserId(), item.getUserId())) {
+                log.warn("Skip permanent delete for recycle item {} because original file belongs to another user", item.getId());
+                return;
+            }
+            if (!permanentlyDeleteFileRecord(file)) return;
+            markRecycleItemsRecycled(List.of(item));
+            log.info("Permanently deleted recycle file {} ({})", item.getId(), item.getOriginalName());
+        } catch (Exception e) {
+            log.error("Failed to permanently delete recycle file {}", recycleBinId, e);
+        }
+    }
+
+    private boolean permanentlyDeleteFileRecord(Files file) {
+        File physicalFile = file.getStoragePath() == null ? null : new File(file.getStoragePath());
+        List<Files> samePathActiveFiles = file.getStoragePath() == null ? List.of()
+                : filesDao.findSameNames(file.getName(), file.getId(), file.getStoragePath());
+        boolean sharedByActiveFile = samePathActiveFiles.stream()
+                .anyMatch(other -> Objects.equals(other.getStoragePath(), file.getStoragePath()));
+        if (!sharedByActiveFile && physicalFile != null && physicalFile.exists() && !physicalFile.delete()) {
+            log.warn("Unable to permanently delete file {} from recycle bin", physicalFile);
+            return false;
+        }
+
+        File sampleFile = previewImage(file);
+        if (sampleFile.exists() && !sampleFile.delete()) log.warn("Unable to delete preview image {}", sampleFile);
+        filesDao.delete(file);
+        return true;
+    }
+
+    private RecycleBin loadRecyclingItem(Long id, String itemType) {
+        RecycleBin item = recycleBinDao.findById(id).orElse(null);
+        return item != null && Boolean.TRUE.equals(item.getDeleted()) && "recycling".equals(item.getStatus())
+                && itemType.equals(item.getItemType()) ? item : null;
+    }
+
+    private void markRecycleItemsRecycled(List<RecycleBin> items) {
+        for (RecycleBin item : items) {
+            item.setDeleted(true);
+            item.setStatus("recycled");
+            recycleBinDao.save(item);
+        }
+    }
+
+    private int recycleFolderDepth(RecycleBin item) {
+        int depth = 0;
+        Long parentId = item.getOriginalParentId();
+        while (parentId != null && parentId > 0) {
+            depth++;
+            Folds parent = foldsDao.findById(parentId).orElse(null);
+            if (parent == null) break;
+            parentId = parent.getParentId();
+        }
+        return depth;
+    }
+
+    private void processRecycleFolder(Long recycleBinId) {
+        try {
+            RecycleBin item = loadRecyclingItem(recycleBinId, "FOLDER");
+            if (item == null) return;
+            Folds folder = foldsDao.findById(item.getOriginalId()).orElse(null);
+            if (folder == null) {
+                markRecycleItemsRecycled(List.of(item));
+                return;
+            }
+            if (!Objects.equals(folder.getUserId(), item.getUserId())) {
+                log.warn("Skip permanent delete for recycle item {} because original folder belongs to another user", item.getId());
+                return;
+            }
+            List<RecycleBin> removedItems = new ArrayList<>();
+            if (!permanentlyDeleteFolderTree(folder, item.getUserId(), removedItems)) return;
+            if (!removedItems.contains(item)) removedItems.add(item);
+            markRecycleItemsRecycled(removedItems);
+            log.info("Permanently deleted recycle folder {} ({})", item.getId(), item.getOriginalName());
+        } catch (Exception e) {
+            log.error("Failed to permanently delete recycle folder {}", recycleBinId, e);
+        }
+    }
+
+    private boolean permanentlyDeleteFolderTree(Folds folder, Integer userId, List<RecycleBin> removedItems) {
+        for (Folds child : foldsDao.findByParentIdAndUserId(folder.getId(), userId)) {
+            if (!permanentlyDeleteFolderTree(child, userId, removedItems)) return false;
+        }
+        for (Files file : filesDao.findByFoldIdAndUserId(folder.getId(), userId)) {
+            if (!permanentlyDeleteFileRecord(file)) return false;
+            removedItems.addAll(recycleBinDao.findByUserIdAndItemTypeAndOriginalId(userId, "FILE", file.getId()));
+        }
+
+        File physicalFolder = new File(this.getRootPath(), String.valueOf(folder.getId()));
+        if (physicalFolder.exists() && !physicalFolder.delete()) {
+            log.warn("Unable to permanently delete non-empty folder {} from recycle bin", physicalFolder);
+            return false;
+        }
+        removedItems.addAll(recycleBinDao.findByUserIdAndItemTypeAndOriginalId(userId, "FOLDER", folder.getId()));
+        foldsDao.delete(folder);
+        return true;
+    }
+
+    private void deleteFoldTreeToRecycleBin(Folds fold, Integer userId, String batchId, LocalDateTime deletedAt) {
+        if (Boolean.TRUE.equals(fold.getDeleted())) return;
+        saveToRecycleBin(fold, batchId, deletedAt);
+        fold.setDeleted(true);
+        fold.setDeleteAt(deletedAt);
+        this.foldsDao.save(fold);
+
+        for (Folds child : this.foldsDao.findByParentIdAndDeletedFalse(fold.getId())) {
+            deleteFoldTreeToRecycleBin(child, userId, batchId, deletedAt);
+        }
+        for (Files file : this.filesDao.findByFoldIdAndDeletedFalse(fold.getId())) {
+            saveToRecycleBin(file, batchId, deletedAt);
+            file.setDeleted(true);
+            file.setDeleteAt(deletedAt);
+            this.filesDao.save(file);
+        }
+    }
+
+    private void saveToRecycleBin(Files file, String batchId, LocalDateTime deletedAt) {
+        RecycleBin item = new RecycleBin();
+        item.setUserId(file.getUserId());
+        item.setItemType("FILE");
+        item.setOriginalId(file.getId());
+        item.setOriginalParentId(file.getFoldId());
+        item.setOriginalName(file.getName());
+        item.setOriginalPath(file.getStoragePath());
+        item.setOriginalSize(file.getSize());
+        item.setOriginalFileType(file.getFileType());
+        item.setOriginalSort(file.getSort());
+        setRecycleExpiry(item, batchId, deletedAt);
+        recycleBinDao.save(item);
+    }
+
+    private void saveToRecycleBin(Folds fold, String batchId, LocalDateTime deletedAt) {
+        RecycleBin item = new RecycleBin();
+        item.setUserId(fold.getUserId());
+        item.setItemType("FOLDER");
+        item.setOriginalId(fold.getId());
+        item.setOriginalParentId(fold.getParentId());
+        item.setOriginalName(fold.getName());
+        item.setOriginalPath(fold.getPath());
+        item.setOriginalSort(fold.getSort());
+        setRecycleExpiry(item, batchId, deletedAt);
+        recycleBinDao.save(item);
+    }
+
+    private void setRecycleExpiry(RecycleBin item, String batchId, LocalDateTime deletedAt) {
+        item.setDeletedAt(deletedAt);
+        item.setExpiresAt(deletedAt.plusDays(10));
+        item.setBatchId(batchId);
+        item.setDeleted(false);
+        item.setStatus("active");
     }
 
     @Transactional
@@ -683,32 +939,49 @@ public class FileService {
     }
 
     @Transactional
-    public void unzip(List<Long> fileIds, Long curFoldId, Integer userId) {
+    public void unzip(List<Long> fileIds, Long curFoldId, UserFtpCache ftpCache, Integer userId) {
         List<Long> toUnzips = new ArrayList<>();
+        List<FtpDirsDTO> filesToMoveToParent = new ArrayList<>();
         int zippedFileCount = 0, zippedFoldCount = 0;
         List<Long> unzippedFolds = new ArrayList<>();
         for (Long fileId : fileIds) {
             Files files = this.filesDao.loadFileInFold(curFoldId, fileId, userId);
-            if (files == null) {
-                Folds folds = this.foldsDao.loadFoldInFold(curFoldId, fileId, userId);
-                if (folds != null) {
-                    this.filesDao.changeFold(curFoldId, folds.getId(), userId);
-                    this.foldsDao.changeFold(curFoldId, folds.getId(), userId);
-                    zippedFileCount += folds.getFileCount();
-                    zippedFoldCount += folds.getFoldCount();
-                    unzippedFolds.add(folds.getId());
-                    continue;
+            if (files != null) {
+                if (this.can7zUnzip(files.getFileType())) {
+                    if (!FileStatusConstant.isFree(files.getStatus())) {
+                        log.error("文件[{}]正被锁定: {}", files.getName(), FileStatusConstant.getStatusName(files.getStatus()));
+                        continue;
+                    }
+                    files.setStatus(FileStatusConstant.UNZIP);
+                    this.filesDao.save(files);
+                    toUnzips.add(fileId);
+                } else {
+                    filesToMoveToParent.add(new FtpDirsDTO(files.getId(), true, files.getName()));
                 }
-                throw new SimpleBizException("解压失败");
-            }
-            if (!FileStatusConstant.isFree(files.getStatus())) {
-                log.error("文件[{}]正被锁定: {}", files.getName(), FileStatusConstant.getStatusName(files.getStatus()));
                 continue;
             }
-            files.setStatus(FileStatusConstant.UNZIP);
-            this.filesDao.save(files);
-            toUnzips.add(fileId);
+
+            Folds folds = this.foldsDao.loadFoldInFold(curFoldId, fileId, userId);
+            if (folds != null) {
+                this.filesDao.changeFold(curFoldId, folds.getId(), userId);
+                this.foldsDao.changeFold(curFoldId, folds.getId(), userId);
+                zippedFileCount += folds.getFileCount();
+                zippedFoldCount += folds.getFoldCount();
+                unzippedFolds.add(folds.getId());
+                continue;
+            }
+            throw new SimpleBizException("解压失败");
         }
+
+        if (!filesToMoveToParent.isEmpty()) {
+            List<Long> foldIds = ftpCache.getFoldIds();
+            if (foldIds.isEmpty()) {
+                throw new SimpleBizException("当前目录没有可用的上级目录，无法移动所选文件");
+            }
+            Long parentFoldId = foldIds.size() > 1 ? foldIds.get(1) : 0L;
+            this.batchMoveFile(filesToMoveToParent, parentFoldId, ftpCache, userId);
+        }
+
         if (zippedFileCount > 0) this.foldsDao.updateFileCount(curFoldId, zippedFileCount, userId);
         if (zippedFoldCount > 0) this.foldsDao.updateFoldCount(curFoldId, zippedFoldCount, userId);
         if (!unzippedFolds.isEmpty()) this.foldsDao.clearFoldAndFileCount(unzippedFolds, userId);
@@ -872,36 +1145,6 @@ public class FileService {
         }
     }
 
-    public void signDeleteInDeletedFold() {
-        LocalDateTime time = LocalDateTime.now().minusHours(1);
-        List<Folds> folds = this.foldsDao.loadDeletedWithTime(time);
-        if (!folds.isEmpty()) {
-            for (Folds fold : folds) {
-                this.deleteFold(fold);
-            }
-        }
-    }
-
-    private void deleteFold(Folds fold) {
-        List<Folds> folds = this.foldsDao.findByParentIdAndDeletedFalse(fold.getId());
-        if (!folds.isEmpty()) {
-            for (Folds subFold : folds) {
-                if (Boolean.FALSE.equals(subFold.getDeleted())) {
-                    subFold.setDeleted(true);
-                    subFold.setDeleteAt(LocalDateTime.now());
-                    this.foldsDao.save(subFold);
-                }
-                this.deleteFold(subFold);
-            }
-        }
-        List<Files> files = this.filesDao.findByFoldIdAndDeletedFalse(fold.getId());
-        for (Files file : files) {
-            file.setDeleted(true);
-            file.setDeleteAt(LocalDateTime.now());
-            this.filesDao.save(file);
-        }
-    }
-
     @Transactional
     public void batchRename(List<FtpRequestDTO> list, Long foldId, Integer userId) {
         for (FtpRequestDTO dto : list) {
@@ -930,53 +1173,6 @@ public class FileService {
                 }
             }
         }
-    }
-
-    public void deletePhysicalFile() {
-        PageQueryService<Files> pageQueryService = new PageQueryService<>(500);
-        LocalDateTime endTime = LocalDateTime.now().minusDays(3);
-        pageQueryService.setMapper((minId, size) -> this.filesDao.loadToDeletePhysicalFiles(minId, size, endTime));
-        pageQueryService.setIdMapper((files, minId) -> {
-            try {
-                File pythsicalFile = new File(files.getStoragePath());
-                List<Files> sameNameFiles = this.filesDao.findSameNames(files.getName(), files.getId(), files.getStoragePath());
-                boolean flag = true;
-                if (sameNameFiles.stream().noneMatch(a -> a.getStoragePath().equals(files.getStoragePath()))) {
-                    if (pythsicalFile.exists()) {
-                        flag = pythsicalFile.delete();
-                    }
-                }
-                if (flag) {
-                    files.setRemoved(true);
-                    this.filesDao.save(files);
-                    File sampleFile = this.previewImage(files);
-                    if (sampleFile.exists()) {
-                        sampleFile.delete();
-                    }
-                }
-            } catch (Exception e) {
-                log.error("删除物理文件[{}]失败：{}", files.getName(), e.getMessage(), e);
-            }
-            return Math.max(minId, files.getId());
-        });
-        pageQueryService.query();
-    }
-
-    public void deleteFileRecord() {
-        PageQueryService<Files> pageQueryService = new PageQueryService<>(500);
-        pageQueryService.setMapper((minId, size) -> this.filesDao.loadToDeleteFilesRecord(minId, size));
-        pageQueryService.setIdMapper((files, minId) -> {
-            try {
-                File pythsicalFile = new File(files.getStoragePath());
-                if (!pythsicalFile.exists()) {
-                    this.filesDao.deleteById(files.getId());
-                }
-            } catch (Exception e) {
-                log.error("删除数据[{}]失败: {}", files.getId(), e.getMessage());
-            }
-            return Math.max(minId, files.getId());
-        });
-        pageQueryService.query();
     }
 
     @Transactional

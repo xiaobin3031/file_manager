@@ -8,6 +8,8 @@ let controlHideTimer
 let inVideoControl = false
 let curFileId
 let videoList
+let playRequestPending = false
+let playRequestId = 0
 
 let $video
 let $videoControl
@@ -97,11 +99,10 @@ function videoControl() {
     inVideoControl = false
   })
   $('.btn-play', $videoControl).addEventListener('click', e => {
-    e.target.classList.toggle('play')
-    if(e.target.classList.contains('play')) {
-      $video.play()
+    if ($video.paused && !playRequestPending) {
+      videoPlay()
     }else{
-      $video.pause()
+      videoPause()
     }
   })
 
@@ -202,6 +203,16 @@ function parseTime(time) {
 }
 
 function videoProgress() {
+  $video.addEventListener('play', () => {
+    playRequestId++
+    playRequestPending = false
+    syncPlayButton()
+  })
+  $video.addEventListener('pause', () => {
+    playRequestId++
+    playRequestPending = false
+    syncPlayButton()
+  })
   $video.addEventListener('timeupdate', () => {
     const time = $video.currentTime
     const total = $video.duration
@@ -219,14 +230,37 @@ function videoProgress() {
 }
 
 function videoPlay() {
-  $video.play()
-  $('.btn-play', $videoControl).classList.add('play') 
+  if (playRequestPending || !$video.paused) return
+  playRequestPending = true
+  const requestId = ++playRequestId
+  const playRequest = $video.play()
+  if (playRequest && typeof playRequest.catch === 'function') {
+    playRequest.catch(error => {
+      if (error?.name !== 'AbortError') console.warn('Video playback failed', error)
+    }).finally(() => {
+      if (requestId === playRequestId) {
+        playRequestPending = false
+        syncPlayButton()
+      }
+    })
+  } else {
+    playRequestPending = false
+  }
+  syncPlayButton()
   $videoList.classList.add('hide')
 }
 
 function videoPause() {
+  playRequestId++
+  playRequestPending = false
   $video.pause()
-  $('.btn-play', $videoControl).classList.remove('play')
+  syncPlayButton()
+}
+
+function syncPlayButton() {
+  const $playButton = $('.btn-play', $videoControl)
+  if (!$playButton) return
+  $playButton.classList.toggle('play', !$video.paused || playRequestPending)
 }
 
 function videoInit(src, name) {

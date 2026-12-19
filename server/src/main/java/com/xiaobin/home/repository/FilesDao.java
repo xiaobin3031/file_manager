@@ -14,6 +14,8 @@ public interface FilesDao extends JpaRepository<Files, Long> {
 
     List<Files> findFilesByFoldIdAndUserIdAndDeletedFalse(Long foldId, Integer userId);
 
+    List<Files> findByFoldIdAndUserId(Long foldId, Integer userId);
+
     @Query("select f from Files f where f.foldId = :foldId and f.name = :name and f.userId = :userId and f.deleted = false")
     Files loadFilesByNameInFold(Long foldId, String name, Integer userId);
 
@@ -84,9 +86,6 @@ public interface FilesDao extends JpaRepository<Files, Long> {
     @Query("select f from Files f where f.id > :minId and f.deleted = false and f.status = :status order by f.id asc limit :size")
     List<Files> loadSpecialStatusFiles(Long minId, int size, short status);
 
-    @Query("select f from Files f where f.deleted = true and f.deleteAt < :endTime and f.id > :minId and f.removed is null and f.storagePath is not null order by f.id asc limit :size")
-    List<Files> loadToDeletePhysicalFiles(Long minId, int size, LocalDateTime endTime);
-
     @Query("select f from Files f where f.name = :name and f.deleted = false and f.id != :id and f.storagePath = :storagePath")
     List<Files> findSameNames(String name, Long id, String storagePath);
 
@@ -97,9 +96,6 @@ public interface FilesDao extends JpaRepository<Files, Long> {
     @Transactional
     @Query("update Files set foldId = :curFoldId where foldId = :id and userId = :userId and deleted = false")
     void changeFold(Long curFoldId, Long id, Integer userId);
-
-    @Query("select f from Files f where f.id > :minId and f.deleted = true and f.removed = true order by f.id asc limit :size")
-    List<Files> loadToDeleteFilesRecord(Long minId, Integer size);
 
     @Query("select f from Files f where f.foldId in :foldIds and f.userId = :userId and f.deleted = false")
     List<Files> loadFilesByFoldIds(List<Long> foldIds, Integer userId);

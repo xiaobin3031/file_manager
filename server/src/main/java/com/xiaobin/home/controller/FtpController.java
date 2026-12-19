@@ -111,8 +111,8 @@ public class FtpController {
                 list.add(ftpDirsDTO);
             }
             if (foldId > 0L) {
-                List<Files> files = filesDao.findFilesByFoldIdAndUserIdAndDeletedFalse(foldId, this.loginService.getLoginId());
-                this.fileService.formatFiles(files, list);
+                List<Files> foldFiles = filesDao.findFilesByFoldIdAndUserIdAndDeletedFalse(foldId, this.loginService.getLoginId());
+                this.fileService.formatFiles(foldFiles, list);
             }
             if (!ftpCache.getFoldIds().isEmpty()) {
                 PlayHistory playHistory = this.playHistoryDao.findOneByFoldIdAndUserIdAndStatus(ftpCache.getFoldIds().getFirst(), this.loginService.getLoginId(), (short) 0);
@@ -290,6 +290,18 @@ public class FtpController {
         return ApiResponse.ok();
     }
 
+    @PostMapping("/recycle-bin/{id}/restore")
+    public ApiResponse restoreFromRecycleBin(@PathVariable Long id) {
+        this.fileService.restoreFromRecycleBin(id, this.loginService.getLoginId());
+        return ApiResponse.ok();
+    }
+
+    @PostMapping("/recycle-bin/{id}/delete")
+    public ApiResponse permanentlyDeleteFromRecycleBin(@PathVariable Long id) {
+        this.fileService.requestPermanentDeleteFromRecycleBin(id, this.loginService.getLoginId());
+        return ApiResponse.ok();
+    }
+
     @PostMapping("/rename")
     public ApiResponse rename(@RequestBody List<FtpRequestDTO> dto) {
         UserFtpCache ftpCache = this.loginService.getFtpCache();
@@ -385,7 +397,7 @@ public class FtpController {
     @PostMapping("/unzipFile")
     public ApiResponse unzipFile(@RequestBody List<Long> fileIds) {
         UserFtpCache ftpCache = this.loginService.getFtpCache();
-        this.fileService.unzip(fileIds, ftpCache.currentFoldId(), this.loginService.getLoginId());
+        this.fileService.unzip(fileIds, ftpCache.currentFoldId(), ftpCache, this.loginService.getLoginId());
         this.fileService.doUnZip();
         return ApiResponse.ok();
     }

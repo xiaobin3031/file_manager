@@ -7,7 +7,6 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
 import java.util.List;
 
 public interface FoldsDao extends JpaRepository<Folds, Long> {
@@ -20,6 +19,8 @@ public interface FoldsDao extends JpaRepository<Folds, Long> {
 
     @Query("select f from Folds f where f.parentId = :parentId and f.userId = :userId and f.deleted = false")
     List<Folds> loadFolds(Long parentId, Integer userId);
+
+    List<Folds> findByParentIdAndUserId(Long parentId, Integer userId);
 
     @Query("select f from Folds f where f.parentId in :parentIds and f.userId = :userId and f.deleted = false")
     List<Folds> loadFoldsByParentIds(List<Long> parentIds, Integer userId);
@@ -40,9 +41,6 @@ public interface FoldsDao extends JpaRepository<Folds, Long> {
     @Transactional
     @Query("update Folds set sort = :sort where parentId = :foldId and id = :id and userId = :userId and deleted = false")
     void updateSortById(@Param("foldId") Long foldId, @Param("id") Long id, @Param("userId") Integer userId, @Param("sort") Integer sort);
-
-    @Query("select f from Folds f where f.deleted = true and f.deleteAt >= :time")
-    List<Folds> loadDeletedWithTime(LocalDateTime time);
 
     @Query("select f from Folds f where f.parentId = :foldId")
     List<Folds> findByParentIdAndDeletedFalse(Long foldId);
