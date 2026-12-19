@@ -110,6 +110,25 @@ document.addEventListener('DOMContentLoaded', () => {
     })
     loadDirs()
   })
+  $('#ops > span.merge').addEventListener('click', async (e) => {
+    e.stopPropagation()
+    const { selectedFiles } = getSelectedFiles()
+    if (selectedFiles.length < 2) {
+      window.alert('请选择至少两个视频文件')
+      return
+    }
+    if (selectedFiles.some(file => !file.fileFlag || !file.fileType?.startsWith('video/'))) {
+      window.alert('只能选择视频文件进行合并')
+      return
+    }
+    if (!window.confirm(`将按当前排列顺序合并 ${selectedFiles.length} 个视频。是否继续？`)) return
+    await request('/ftp/mergeVideos', {
+      method: 'POST',
+      body: { fileIds: selectedFiles.map(file => file.id) }
+    })
+    window.alert('合并任务已在后台开始，完成后刷新目录即可查看结果')
+    loadDirs()
+  })
   $('#ops > span.multi_check').addEventListener('click', async (e) => {
     appendMultiCheckModal()
   })

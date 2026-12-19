@@ -2,6 +2,7 @@ package com.xiaobin.home.controller;
 
 import com.xiaobin.home.dto.*;
 import com.xiaobin.home.dto.login.UserFtpCache;
+import com.xiaobin.home.dto.video.VideoMergeRequest;
 import com.xiaobin.home.entity.FileDownloadPlan;
 import com.xiaobin.home.entity.Files;
 import com.xiaobin.home.entity.Folds;
@@ -14,6 +15,7 @@ import com.xiaobin.home.service.FileDownloadPlanService;
 import com.xiaobin.home.service.FileDownloadService;
 import com.xiaobin.home.service.FileService;
 import com.xiaobin.home.service.LoginService;
+import com.xiaobin.home.service.VideoMergeService;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -53,6 +55,8 @@ public class FtpController {
     private FileDownloadPlanService fileDownloadPlanService;
     @Autowired
     private PlayHistoryDao playHistoryDao;
+    @Autowired
+    private VideoMergeService videoMergeService;
 
     @GetMapping("/goBack")
     public ApiResponse goBack() {
@@ -319,6 +323,63 @@ public class FtpController {
     public ApiResponse sortFiles(@RequestBody List<FtpDirsDTO> dtos) {
         this.fileService.sortFiles(dtos, this.loginService.getFtpCache());
         return ApiResponse.ok();
+    }
+
+    @PostMapping("/mergeVideos")
+    public ApiResponse mergeVideos(@RequestBody VideoMergeRequest request) {
+        UserFtpCache ftpCache = this.loginService.getFtpCache();
+        Integer userId = this.loginService.getLoginId();
+        Long currentFoldId = ftpCache.currentFoldId();
+        List<Long> fileIds = request == null ? null : request.getFileIds();
+        if (ftpCache.isPhysicsFlag()) return ApiResponse.error("请先进入文件管理目录再合并视频");
+        if (fileIds == null || fileIds.size() < 2 || new HashSet<>(fileIds).size() != fileIds.size()) {
+            return ApiResponse.error("请选择至少两个不同的视频文件");
+        }
+
+        List<Files> sources = new ArrayList<>();
+        for (Long fileId : fileIds) {
+            Files file = this.filesDao.loadFileInFold(currentFoldId, fileId, userId);
+            if (file == null || file.getFileType() == null || !file.getFileType().startsWith("video/")) {
+                return ApiResponse.error("所选文件中包含无效的视频文件");
+            }
+            sources.add(file);
+        }
+
+        String outputName = "merge" + sources.getFirst().getName();
+        String firstName = sources.getFirst().getName();
+        int extensionIndex = firstName.lastIndexOf('.');
+        String firstBaseName = extensionIndex > 0 ? firstName.substring(0, extensionIndex) : firstName;
+        String targetFoldName = "merge" + firstBaseName;
+
+        List<Files> currentFiles = this.filesDao.findFilesByFoldIdAndUserIdAndDeletedFalse(currentFoldId, userId);
+        Set<Long> allRegularFileIds = currentFiles.stream()
+                .filter(file -> !file.getName().toLowerCase(Locale.ROOT).startsWith("merge"))
+                .map(Files::getId)
+                .collect(Collectors.toSet());
+        Set<Long> selectedRegularFileIds = sources.stream()
+                .filter(file -> !file.getName().toLowerCase(Locale.ROOT).startsWith("merge"))
+                .map(Files::getId)
+                .collect(Collectors.toSet());
+        boolean mergeAllRegularFiles = !allRegularFileIds.isEmpty() && allRegularFileIds.equals(selectedRegularFileIds);
+
+        Long targetFoldId = currentFoldId;
+        if (mergeAllRegularFiles && this.filesDao.loadFilesByNameInFold(currentFoldId, outputName, userId) != null) {
+            return ApiResponse.error("合并结果文件已存在：" + outputName);
+        }
+        if (!mergeAllRegularFiles) {
+            if (this.foldsDao.loadFoldsByNameInFold(targetFoldName, currentFoldId, userId) != null) {
+                return ApiResponse.error("目标文件夹已存在：" + targetFoldName);
+            }
+            targetFoldId = this.fileService.addFold(targetFoldName, currentFoldId, userId).getId();
+            if (targetFoldId == null) return ApiResponse.error("创建合并文件夹失败");
+            List<FtpDirsDTO> filesToMove = sources.stream()
+                    .map(file -> new FtpDirsDTO(file.getId(), true, file.getName()))
+                    .toList();
+            this.fileService.batchMoveFile(filesToMove, targetFoldId, ftpCache, userId);
+        }
+
+        this.videoMergeService.submit(sources, targetFoldId, userId, outputName);
+        return ApiResponse.ok("合并任务已在后台开始");
     }
 
     @PostMapping("/unzipFile")
