@@ -81,7 +81,7 @@ export const refreshDirs = (dirs) => {
     const breadText = dirs.path.map(p => {
       return `<span class="path">${p}</span>`
     })
-    $('#bread').innerHTML = `/${breadText.join('/')}`
+    $('.bread-path', $('#bread')).innerHTML = `/${breadText.join('/')}`
   }
   $$('span.path:not(:last-child)').forEach($path => {
     $path.addEventListener('click', async (e) => {

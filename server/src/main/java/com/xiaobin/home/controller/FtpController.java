@@ -302,6 +302,29 @@ public class FtpController {
         return ApiResponse.ok();
     }
 
+    @GetMapping("/recycle-bin")
+    public ApiResponse listRecycleBin() {
+        return ApiResponse.ok(this.fileService.listRecycleBin(this.loginService.getLoginId()));
+    }
+
+    @PostMapping("/recycle-bin/restore")
+    public ApiResponse restoreRecycleBinItems(@RequestBody List<Long> ids) {
+        this.fileService.restoreRecycleBinItems(ids, this.loginService.getLoginId());
+        return ApiResponse.ok();
+    }
+
+    @PostMapping("/recycle-bin/delete")
+    public ApiResponse permanentlyDeleteRecycleBinItems(@RequestBody List<Long> ids) {
+        this.fileService.requestPermanentDeleteRecycleBinItems(ids, this.loginService.getLoginId());
+        return ApiResponse.ok();
+    }
+
+    @PostMapping("/recycle-bin/clean")
+    public ApiResponse cleanRecycleBin() {
+        this.fileService.cleanRecycleBin(this.loginService.getLoginId());
+        return ApiResponse.ok();
+    }
+
     @PostMapping("/rename")
     public ApiResponse rename(@RequestBody List<FtpRequestDTO> dto) {
         UserFtpCache ftpCache = this.loginService.getFtpCache();

@@ -8,6 +8,7 @@ import com.xiaobin.home.service.LoginService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -42,7 +43,10 @@ public class UserController {
 
     @GetMapping("/loadLogs")
     public ApiResponse loadLogs(LogsLoadDTO dto) {
-        Page<Logs> page = this.logsDao.findAllByUserId(this.loginService.getLoginId(), PageRequest.of(dto.getPage(), dto.getLimit()));
+        int pageNumber = Math.max(0, dto.getPage() - 1);
+        int pageSize = Math.max(1, Math.min(dto.getLimit(), 100));
+        Page<Logs> page = this.logsDao.findAllByUserId(this.loginService.getLoginId(),
+                PageRequest.of(pageNumber, pageSize, Sort.by(Sort.Direction.DESC, "id")));
         return ApiResponse.ok(Map.of("total", page.getTotalElements(), "items", page.getContent()));
     }
 }

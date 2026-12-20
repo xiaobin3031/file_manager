@@ -13,6 +13,8 @@ import java.util.List;
 public interface RecycleBinDao extends JpaRepository<RecycleBin, Long> {
     List<RecycleBin> findByUserIdAndBatchIdAndDeletedFalse(Integer userId, String batchId);
 
+    List<RecycleBin> findByUserIdAndDeletedFalseAndStatusOrderByDeletedAtDescIdDesc(Integer userId, String status);
+
     List<RecycleBin> findByUserIdAndItemTypeAndOriginalParentIdAndDeletedFalseOrderByIdAsc(
             Integer userId, String itemType, Long originalParentId);
 

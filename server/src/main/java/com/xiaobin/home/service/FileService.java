@@ -597,6 +597,35 @@ public class FileService {
         restoreRecycleItem(item, userId);
     }
 
+    public List<RecycleBin> listRecycleBin(Integer userId) {
+        return recycleBinDao.findByUserIdAndDeletedFalseAndStatusOrderByDeletedAtDescIdDesc(userId, "active");
+    }
+
+    @Transactional
+    public void restoreRecycleBinItems(List<Long> recycleBinIds, Integer userId) {
+        if (recycleBinIds == null || recycleBinIds.isEmpty()) return;
+        for (Long id : recycleBinIds) {
+            RecycleBin item = recycleBinDao.findById(id).orElse(null);
+            if (item != null && Objects.equals(item.getUserId(), userId) && !Boolean.TRUE.equals(item.getDeleted())
+                    && "active".equals(item.getStatus())) restoreFromRecycleBin(id, userId);
+        }
+    }
+
+    @Transactional
+    public void requestPermanentDeleteRecycleBinItems(List<Long> recycleBinIds, Integer userId) {
+        if (recycleBinIds == null || recycleBinIds.isEmpty()) return;
+        for (Long id : recycleBinIds) requestPermanentDeleteFromRecycleBin(id, userId);
+    }
+
+    @Transactional
+    public void cleanRecycleBin(Integer userId) {
+        for (RecycleBin item : recycleBinDao.findByUserIdAndDeletedFalseAndStatusOrderByDeletedAtDescIdDesc(userId, "active")) {
+            item.setDeleted(true);
+            item.setStatus("recycling");
+            recycleBinDao.save(item);
+        }
+    }
+
     private void restoreRecycleItem(RecycleBin item, Integer userId) {
         if (item.getExpiresAt() != null && item.getExpiresAt().isBefore(LocalDateTime.now())) {
             throw new BizException("回收站记录已过期，无法恢复");
@@ -696,6 +725,10 @@ public class FileService {
                 log.warn("Skip permanent delete for recycle item {} because original file belongs to another user", item.getId());
                 return;
             }
+            if (!Boolean.TRUE.equals(file.getDeleted())) {
+                log.warn("Skip permanent delete for recycle item {} because original file is active", item.getId());
+                return;
+            }
             if (!permanentlyDeleteFileRecord(file)) return;
             markRecycleItemsRecycled(List.of(item));
             log.info("Permanently deleted recycle file {} ({})", item.getId(), item.getOriginalName());
@@ -758,6 +791,10 @@ public class FileService {
             }
             if (!Objects.equals(folder.getUserId(), item.getUserId())) {
                 log.warn("Skip permanent delete for recycle item {} because original folder belongs to another user", item.getId());
+                return;
+            }
+            if (!Boolean.TRUE.equals(folder.getDeleted())) {
+                log.warn("Skip permanent delete for recycle item {} because original folder is active", item.getId());
                 return;
             }
             List<RecycleBin> removedItems = new ArrayList<>();
