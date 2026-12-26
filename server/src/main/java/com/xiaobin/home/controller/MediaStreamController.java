@@ -1,6 +1,7 @@
 package com.xiaobin.home.controller;
 
 import com.xiaobin.home.dto.ApiResponse;
+import com.xiaobin.home.dto.FileTokenContext;
 import com.xiaobin.home.dto.FtpDirsDTO;
 import com.xiaobin.home.dto.login.UserFtpCache;
 import com.xiaobin.home.entity.Files;
@@ -50,9 +51,13 @@ public class MediaStreamController {
             @RequestParam("fileId") Long fileId,
             @RequestParam("token") String token,
             HttpServletRequest request, HttpServletResponse response) {
-        UserFtpCache ftpCache = this.loginService.getFtpCache(token);
-        int loginId = this.loginService.getLoginUser(token).getId();
-        com.xiaobin.home.entity.Files files = this.filesDao.loadFileInFold(ftpCache.currentFoldId(), fileId, loginId);
+        FileTokenContext tokenContext = this.fileService.readFileTokenContext(token);
+        if (tokenContext == null || tokenContext.userId() == null || tokenContext.foldId() == null) {
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            return;
+        }
+        int loginId = tokenContext.userId();
+        com.xiaobin.home.entity.Files files = this.filesDao.loadFileInFold(tokenContext.foldId(), fileId, loginId);
         if (files == null) {
             response.setStatus(HttpServletResponse.SC_NOT_FOUND);
             return;
@@ -145,7 +150,7 @@ public class MediaStreamController {
 
         if (!transferCompleted) return;
 
-        String historyKey = loginId + ":" + files.getFoldId();
+        String historyKey = loginId + ":" + tokenContext.foldId();
         long now = System.currentTimeMillis();
         AtomicBoolean shouldUpdateHistory = new AtomicBoolean();
         lastHistoryUpdate.compute(historyKey, (key, lastUpdate) -> {
@@ -161,7 +166,7 @@ public class MediaStreamController {
         history.setFoldId(files.getFoldId());
         history.setFileType(files.getFileType());
         history.setUserId(files.getUserId());
-        history.setFoldPath(ftpCache.getFoldIds().stream().map(String::valueOf).collect(Collectors.joining(",")));
+        history.setFoldPath(tokenContext.foldIds().stream().map(String::valueOf).collect(Collectors.joining(",")));
         history.setUpdateTime(LocalDateTime.now());
         history.setFileId(files.getId());
         history.setStart(start);

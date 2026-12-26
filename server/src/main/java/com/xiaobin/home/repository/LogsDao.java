@@ -6,7 +6,10 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Collection;
 
 public interface LogsDao extends JpaRepository<Logs,Long> {
 
@@ -20,4 +23,14 @@ public interface LogsDao extends JpaRepository<Logs,Long> {
     long countByUserIdAndRead(Integer userId, Boolean read);
 
     Page<Logs> findAllByUserId(Integer userId, Pageable pageable);
+
+    @Modifying
+    @Transactional
+    @Query("delete from Logs l where l.id in :ids and l.userId = :userId")
+    int deleteOwnedLogs(@Param("ids") Collection<Long> ids, @Param("userId") Integer userId);
+
+    @Modifying
+    @Transactional
+    @Query("delete from Logs l where l.userId = :userId")
+    int deleteAllByUserId(@Param("userId") Integer userId);
 }

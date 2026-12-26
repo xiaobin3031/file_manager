@@ -453,10 +453,15 @@ header {
 #recycle-button { background-image: url("/asserts/recycle.svg"); }
 .logs-mode #bread, .logs-mode #utility-buttons { display: none; }
 .logs-mode #ops > span { display: none; }
-.logs-mode #ops > span.back { display: block; }
+.logs-mode #ops > span.back,
+.logs-mode #ops > span.refresh,
+.logs-mode #ops > span.delete,
+.logs-mode #ops > span.logs-clean { display: block; }
 .logs-empty { padding: 24px; color: #718096; text-align: center; }
 .log-item { margin: 0 0 10px; padding: 14px 16px; border: 1px solid rgba(255,255,255,.76); border-radius: 12px; background: rgba(248,251,255,.68); color: #354a65; }
 .log-item-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.log-item-heading .log-select { flex: none; width: 16px; height: 16px; margin: 0 2px 0 0; accent-color: #5189c7; cursor: pointer; }
+.logs-clean { display: none; background-image: url("/asserts/clean.svg"); }
 .log-item-heading time { flex: none; color: #718096; font-size: 12px; }
 .log-item-content { margin-top: 8px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .logs-pager { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 14px 0 24px; color: #64748b; }
@@ -474,6 +479,9 @@ header {
 .recycle-mode #ops > span.recycle-restore,
 .recycle-mode #ops > span.recycle-delete,
 .recycle-mode #ops > span.recycle-clean { display: block; }
+#ops > span.recycle-restore,
+#ops > span.recycle-delete,
+#ops > span.recycle-clean { display: none; }
 #ops > span.recycle-restore { background-image: url("/asserts/restore.svg"); }
 #ops > span.recycle-delete { background-image: url("/asserts/delete.svg"); }
 #ops > span.recycle-clean { background-image: url("/asserts/clean.svg"); }
@@ -1097,6 +1105,40 @@ footer {
 
   #app .file-item.dir .file-sample {
     background-color: rgba(204, 224, 248, .44);
+  }
+
+  #app .file-group-items {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  #app .file-item {
+    min-width: 0;
+    border-radius: 10px;
+  }
+
+  #app .file-item .file-sample {
+    aspect-ratio: 1.5 / 1;
+  }
+
+  #app .file-item .play-icon {
+    top: auto;
+    right: 3px;
+    bottom: 3px;
+    left: auto;
+    width: 18px;
+    height: 18px;
+    transform: none;
+  }
+
+  #app .file-item .file-info {
+    min-height: 30px;
+    padding: 5px;
+  }
+
+  #app .file-item .file-name {
+    font-size: 11px;
+    line-height: 1.3;
   }
 
   footer {

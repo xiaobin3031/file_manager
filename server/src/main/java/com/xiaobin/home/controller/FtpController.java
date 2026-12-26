@@ -91,8 +91,9 @@ public class FtpController {
         if (ftpCache.isPhysicsFlag()) {
             File[] files = ftpCache.getPhysicsFile().listFiles();
             if (files != null) {
+                long physicalEntryId = -1L;
                 for (File file : files) {
-                    list.add(new FtpDirsDTO(-1L, !file.isDirectory(), file.getName()));
+                    list.add(new FtpDirsDTO(physicalEntryId--, !file.isDirectory(), file.getName()));
                 }
             }
         } else {
@@ -205,7 +206,8 @@ public class FtpController {
             Files files = this.filesDao.loadFileInFold(ftpCache.currentFoldId(), dto.getId(), this.loginService.getLoginId());
             File file = new File(files.getStoragePath());
             if (file.exists()) {
-                return ApiResponse.ok(this.fileService.generateFileDownloadToken(dto.isPrepareForPlay(), files, this.loginService.getLoginId()));
+                return ApiResponse.ok(this.fileService.generateFileDownloadToken(dto.isPrepareForPlay(), files,
+                        this.loginService.getLoginId(), ftpCache));
             }
         }
 

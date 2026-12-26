@@ -13,9 +13,11 @@ let recycleMode = false
 let logsMode = false
 let recycleRows = []
 let logsPage = 1
+let logsTotal = 0
 const logsPageSize = 20
 
 const selectedRecycleIds = () => Array.from($$('#app .recycle-item.selected'), item => Number(item.dataset.recycleId))
+const selectedLogIds = () => Array.from($$('#app .log-select:checked'), item => Number(item.value))
 
 const renderRecycleBin = (rows) => {
   recycleRows = rows || []
@@ -122,6 +124,7 @@ const enterRecycleBin = async () => {
 const renderLogs = (data) => {
   const $app = $('#app')
   $app.replaceChildren()
+  logsTotal = data?.total || 0
   const items = data?.items || []
   if (!items.length) {
     const empty = document.createElement('div')
@@ -136,9 +139,14 @@ const renderLogs = (data) => {
     heading.className = 'log-item-heading'
     const title = document.createElement('strong')
     title.textContent = log.title || '日志'
+    const checkbox = document.createElement('input')
+    checkbox.type = 'checkbox'
+    checkbox.className = 'log-select'
+    checkbox.value = log.id
+    checkbox.setAttribute('aria-label', `选择日志 ${log.title || ''}`)
     const time = document.createElement('time')
     time.textContent = log.addTime ? new Date(log.addTime).toLocaleString() : ''
-    heading.append(title, time)
+    heading.append(checkbox, title, time)
     const content = document.createElement('div')
     content.className = 'log-item-content'
     content.textContent = log.content || ''
@@ -209,8 +217,12 @@ document.addEventListener('DOMContentLoaded', () => {
   })
   $('#recycle-button').addEventListener('click', enterRecycleBin)
   $('#logs-button').addEventListener('click', enterLogs)
-  $('#ops > span.refresh').addEventListener('click', (e) => {
+  $('#ops > span.refresh').addEventListener('click', async (e) => {
     e.stopPropagation()
+    if (logsMode) {
+      await loadLogsPage(1)
+      return
+    }
     loadDirs()
   })
   $('#ops > span.add').addEventListener('click', (e) => {
@@ -235,6 +247,14 @@ document.addEventListener('DOMContentLoaded', () => {
   })
   $('#ops > span.delete').addEventListener('click', async (e) => {
     e.stopPropagation()
+    if (logsMode) {
+      const ids = selectedLogIds()
+      if (!ids.length) return window.alert('请选择要删除的日志')
+      if (!window.confirm(`确定删除选中的 ${ids.length} 条日志吗？`)) return
+      await request('/user/logs/delete', { method: 'POST', body: ids })
+      await loadLogsPage(1)
+      return
+    }
     // 删除选中的文件或者目录
     const { selectedFiles } = getSelectedFiles()
     if(selectedFiles.length === 0) {
@@ -338,6 +358,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!window.confirm(`确定清空回收站中的 ${recycleRows.length} 项吗？`)) return
     await request('/ftp/recycle-bin/clean', { method: 'POST' })
     renderRecycleBin(await request('/ftp/recycle-bin'))
+  })
+  $('#ops > span.logs-clean').addEventListener('click', async () => {
+    if (!logsTotal) return window.alert('当前没有日志')
+    if (!window.confirm('确定删除所有日志吗？此操作不可撤销。')) return
+    await request('/user/logs/clean', { method: 'POST' })
+    await loadLogsPage(1)
   })
   $('#ops > span.multi_check').addEventListener('click', async (e) => {
     appendMultiCheckModal()

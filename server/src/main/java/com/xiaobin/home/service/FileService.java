@@ -4,6 +4,7 @@ import com.xiaobin.home.config.FtpConfig;
 import com.xiaobin.home.constant.FileStatusConstant;
 import com.xiaobin.home.dto.FtpDirsDTO;
 import com.xiaobin.home.dto.FtpRequestDTO;
+import com.xiaobin.home.dto.FileTokenContext;
 import com.xiaobin.home.dto.TmpFileDTO;
 import com.xiaobin.home.dto.login.UserFtpCache;
 import com.xiaobin.home.entity.DictManager;
@@ -46,8 +47,8 @@ import java.util.zip.ZipOutputStream;
 @Slf4j
 public class FileService {
     private static final Map<String, byte[]> fileCache = new HashMap<>();
-    private static final Map<String, Files> fileTokenCache = new HashMap<>();
-    private static final Map<Integer, String> userFileCache = new HashMap<>();
+    private static final Map<String, FileTokenContext> fileTokenCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<Integer, String> userFileCache = new java.util.concurrent.ConcurrentHashMap<>();
     private static final List<Long> toUnzipFiles = new LinkedList<>();
     private static final Lock lock = new ReentrantLock();
     private static DictManager activeDictManager;
@@ -372,13 +373,24 @@ public class FileService {
     }
 
     public String generateFileDownloadToken(boolean prepareForPlay, Files files, Integer userId) {
+        return generateFileDownloadToken(prepareForPlay, files, userId, null);
+    }
+
+    public String generateFileDownloadToken(boolean prepareForPlay, Files files, Integer userId, UserFtpCache ftpCache) {
         String token = UUID.randomUUID().toString().replaceAll("-", "");
         userFileCache.put(userId, token);
-        fileTokenCache.put(token, files);
+        List<Long> foldIds = ftpCache == null ? List.of(files.getFoldId()) : List.copyOf(ftpCache.getFoldIds());
+        Long foldId = files.getFoldId();
+        fileTokenCache.put(token, new FileTokenContext(files, userId, foldId, foldIds));
         return token;
     }
 
     public Files readFileFromCache(String token) {
+        FileTokenContext context = fileTokenCache.get(token);
+        return context == null ? null : context.file();
+    }
+
+    public FileTokenContext readFileTokenContext(String token) {
         return fileTokenCache.get(token);
     }
 

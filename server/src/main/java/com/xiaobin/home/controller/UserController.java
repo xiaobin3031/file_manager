@@ -10,11 +10,14 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
+import java.util.List;
 
 @RestController
 @RequestMapping("/user")
@@ -48,5 +51,18 @@ public class UserController {
         Page<Logs> page = this.logsDao.findAllByUserId(this.loginService.getLoginId(),
                 PageRequest.of(pageNumber, pageSize, Sort.by(Sort.Direction.DESC, "id")));
         return ApiResponse.ok(Map.of("total", page.getTotalElements(), "items", page.getContent()));
+    }
+
+    @PostMapping("/logs/delete")
+    public ApiResponse deleteLogs(@RequestBody List<Long> ids) {
+        if (ids == null || ids.isEmpty()) return ApiResponse.error("请选择要删除的日志");
+        this.logsDao.deleteOwnedLogs(ids, this.loginService.getLoginId());
+        return ApiResponse.ok();
+    }
+
+    @PostMapping("/logs/clean")
+    public ApiResponse cleanLogs() {
+        this.logsDao.deleteAllByUserId(this.loginService.getLoginId());
+        return ApiResponse.ok();
     }
 }

@@ -99,11 +99,27 @@ const dblClickFile = async (file) => {
   if(file.fileFlag) {
     const $a = document.createElement('a')
     if(isVideo(file)) {
-      const params = new URLSearchParams({
-        fileId: file.id,
-        name: file.name
-      })
-      window.open(`page/videoPlay.html?${params.toString()}`, "_blank")
+      const playerWindow = window.open('about:blank', '_blank')
+      if (!playerWindow) return
+      try {
+        const fileToken = await request('/ftp/prepareFile', {
+          method: 'POST',
+          body: { id: file.id, prepareForPlay: true }
+        })
+        if (!fileToken) {
+          playerWindow.close()
+          return
+        }
+        const params = new URLSearchParams({
+          fileId: file.id,
+          fileToken,
+          name: file.name
+        })
+        playerWindow.location.href = new URL(`page/videoPlay.html?${params.toString()}`, window.location.href).href
+      } catch (error) {
+        playerWindow.close()
+        throw error
+      }
     }else if(isImage(file)) {
       // todo 图片预览
       window.open(`page/imagePreview.html?fileId=${file.id}`, '_blank')

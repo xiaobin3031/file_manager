@@ -17,7 +17,8 @@ let $domOverlay
 let $videoList
 
 function buildVideoSrc(fileId) {
-  const token = localStorage.getItem('token')
+  const params = new URLSearchParams(window.location.search)
+  const token = params.get('fileToken') || localStorage.getItem('token')
   curFileId = fileId
   return `${baseUrl}/media/play?fileId=${fileId}&token=${token}`
 }
